@@ -652,7 +652,7 @@ static void activate_main(maintenance_ui_t *ui)
         } else {
             open_confirm(ui, "危险操作",
                          "当前为 SD 启动。\n\n"
-                         "将清空数据分区 mmcblk0p3\n"
+                         "将清空数据分区 mmcblk0p4\n"
                          "并重新格式化为 FAT。\n"
                          "系统分区不受影响。",
                          VIEW_FORMAT_CONFIRM);

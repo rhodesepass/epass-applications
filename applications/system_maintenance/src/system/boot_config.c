@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <mtd/mtd-user.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,6 +22,19 @@ static void set_reason(char *destination, size_t size, const char *text)
     if (destination != NULL && size > 0U) {
         (void)snprintf(destination, size, "%s", text);
     }
+}
+
+/* NAND 写失败只在屏幕上留一句话就再也查不下去了,所以错误串带上出错的
+   步骤/偏移/errno,同时抄一份到 stderr 给串口和 logread。 */
+static void set_reasonf(char *destination, size_t size, const char *format, ...)
+{
+    char text[256];
+    va_list arguments;
+    va_start(arguments, format);
+    (void)vsnprintf(text, sizeof(text), format, arguments);
+    va_end(arguments);
+    fprintf(stderr, "[boot_config] %s\n", text);
+    set_reason(destination, size, text);
 }
 
 void boot_config_init(boot_config_t *config)
@@ -308,7 +322,15 @@ bool boot_config_validate_layout(const boot_config_mtd_layout_t *layout,
         BOOT_CONFIG_ENV_ERASE_LENGTH != layout->erase_size ||
         BOOT_CONFIG_ENV_DATA_LENGTH % layout->write_size != 0U ||
         BOOT_CONFIG_ENV_OFFSET + BOOT_CONFIG_ENV_ERASE_LENGTH > layout->size) {
-        set_reason(reason, reason_size, "MTD 大小、擦除块或页大小与上游布局不符");
+        set_reasonf(reason, reason_size,
+                    "布局不符:实际 size=0x%llX erase=0x%lX write=0x%lX,"
+                    "期望 size=0x%lX erase=0x%lX write=0x%lX",
+                    (unsigned long long)layout->size,
+                    (unsigned long)layout->erase_size,
+                    (unsigned long)layout->write_size,
+                    (unsigned long)BOOT_CONFIG_EXPECTED_MTD_SIZE,
+                    (unsigned long)BOOT_CONFIG_EXPECTED_ERASE_SIZE,
+                    (unsigned long)BOOT_CONFIG_EXPECTED_WRITE_SIZE);
         return false;
     }
     if ((layout->flags & MTD_WRITEABLE) == 0U) {
@@ -361,8 +383,10 @@ static int load_mtd(boot_config_t *config, char *error, size_t error_size)
     }
     fd = open(device, O_RDONLY | O_CLOEXEC);
     if (fd < 0 || get_layout(fd, &layout) != 0) {
+        int saved = errno;
         if (fd >= 0) close(fd);
-        set_reason(error, error_size, "无法读取 bootenv MTD 信息");
+        set_reasonf(error, error_size, "无法读取 %s 的 MTD 信息:%s(errno %d)",
+                    device, strerror(saved), saved);
         return -1;
     }
     writable = boot_config_validate_layout(&layout, reason, sizeof(reason));
@@ -600,7 +624,7 @@ int boot_config_load(boot_config_t *config, char *error, size_t error_size)
 }
 
 static int write_exact_pages(int fd, const uint8_t *buffer, size_t length,
-                             size_t page_size, off_t offset)
+                             size_t page_size, off_t offset, size_t *failed_at)
 {
     size_t used;
     for (used = 0U; used < length; used += page_size) {
@@ -610,10 +634,20 @@ static int write_exact_pages(int fd, const uint8_t *buffer, size_t length,
         } while (written < 0 && errno == EINTR);
         if (written != (ssize_t)page_size) {
             if (written >= 0) errno = EIO;
+            if (failed_at != NULL) *failed_at = used;
             return -1;
         }
     }
     return 0;
+}
+
+static size_t first_difference(const uint8_t *a, const uint8_t *b, size_t length)
+{
+    size_t index;
+    for (index = 0U; index < length; ++index) {
+        if (a[index] != b[index]) return index;
+    }
+    return length;
 }
 
 static int save_mtd(boot_config_t *config, char *error, size_t error_size)
@@ -622,6 +656,7 @@ static int save_mtd(boot_config_t *config, char *error, size_t error_size)
     boot_config_mtd_layout_t layout;
     struct erase_info_user erase;
     int64_t bad_offset = BOOT_CONFIG_ENV_OFFSET;
+    int bad_block;
     uint8_t *expected;
     uint8_t *actual;
     size_t serialized_length;
@@ -642,37 +677,100 @@ static int save_mtd(boot_config_t *config, char *error, size_t error_size)
         return -1;
     }
     fd = open(config->device_path, O_RDWR | O_SYNC | O_CLOEXEC);
-    if (fd < 0 || get_layout(fd, &layout) != 0 ||
-        !boot_config_validate_layout(&layout, config->write_reason,
-                                     sizeof(config->write_reason))) {
+    if (fd < 0 || get_layout(fd, &layout) != 0) {
+        int saved = errno;
         if (fd >= 0) close(fd);
+        config->can_write = false;
+        free(expected);
+        free(actual);
+        set_reasonf(config->write_reason, sizeof(config->write_reason),
+                    "无法以读写方式打开 %s:%s(errno %d)",
+                    config->device_path, strerror(saved), saved);
+        set_reason(error, error_size, config->write_reason);
+        return -1;
+    }
+    if (!boot_config_validate_layout(&layout, config->write_reason,
+                                     sizeof(config->write_reason))) {
+        close(fd);
         config->can_write = false;
         free(expected);
         free(actual);
         set_reason(error, error_size, config->write_reason);
         return -1;
     }
-    if (ioctl(fd, MEMGETBADBLOCK, &bad_offset) != 0) {
+    /* MEMGETBADBLOCK 用返回值本身报告结果:>0 是坏块,<0 才是查询失败 */
+    bad_block = ioctl(fd, MEMGETBADBLOCK, &bad_offset);
+    if (bad_block != 0) {
+        int saved = errno;
         close(fd);
         free(expected);
         free(actual);
-        set_reason(error, error_size, "环境所在擦除块损坏或无法检查");
+        if (bad_block > 0) {
+            set_reasonf(error, error_size, "环境所在擦除块 @0x%lX 已被标记为坏块",
+                        (unsigned long)BOOT_CONFIG_ENV_OFFSET);
+        } else {
+            set_reasonf(error, error_size, "坏块检查失败 @0x%lX:%s(errno %d)",
+                        (unsigned long)BOOT_CONFIG_ENV_OFFSET,
+                        strerror(saved), saved);
+        }
         return -1;
     }
     erase.start = BOOT_CONFIG_ENV_OFFSET;
     erase.length = BOOT_CONFIG_ENV_ERASE_LENGTH;
-    if (ioctl(fd, MEMERASE, &erase) != 0 ||
-        write_exact_pages(fd, expected, BOOT_CONFIG_ENV_DATA_LENGTH,
-                          layout.write_size, (off_t)BOOT_CONFIG_ENV_OFFSET) != 0 ||
-        fsync(fd) != 0 ||
-        read_exact_at(fd, actual, BOOT_CONFIG_ENV_DATA_LENGTH,
-                      (off_t)BOOT_CONFIG_ENV_OFFSET) != 0 ||
-        memcmp(expected, actual, BOOT_CONFIG_ENV_DATA_LENGTH) != 0) {
+    if (ioctl(fd, MEMERASE, &erase) != 0) {
+        int saved = errno;
         close(fd);
         free(expected);
         free(actual);
-        set_reason(error, error_size, "擦除、按页写入或读回校验失败");
+        set_reasonf(error, error_size, "擦除失败 @0x%lX 长 0x%lX:%s(errno %d)",
+                    (unsigned long)erase.start, (unsigned long)erase.length,
+                    strerror(saved), saved);
         return -1;
+    }
+    {
+        size_t failed_at = 0U;
+        if (write_exact_pages(fd, expected, BOOT_CONFIG_ENV_DATA_LENGTH,
+                              layout.write_size, (off_t)BOOT_CONFIG_ENV_OFFSET,
+                              &failed_at) != 0) {
+            int saved = errno;
+            close(fd);
+            free(expected);
+            free(actual);
+            set_reasonf(error, error_size,
+                        "写入失败:第 %lu 页 @0x%lX(页大小 %lu):%s(errno %d)",
+                        (unsigned long)(failed_at / layout.write_size),
+                        (unsigned long)(BOOT_CONFIG_ENV_OFFSET + failed_at),
+                        (unsigned long)layout.write_size, strerror(saved), saved);
+            return -1;
+        }
+    }
+    /*
+     * 这里不能 fsync:mtdchar 的 file_operations 没有 .fsync,内核会直接回
+     * -EINVAL。MTD 的 write 本来就是同步下发到芯片的,落盘与否由紧接着的
+     * 读回校验来确认。
+     */
+    if (read_exact_at(fd, actual, BOOT_CONFIG_ENV_DATA_LENGTH,
+                      (off_t)BOOT_CONFIG_ENV_OFFSET) != 0) {
+        int saved = errno;
+        close(fd);
+        free(expected);
+        free(actual);
+        set_reasonf(error, error_size, "读回失败 @0x%lX:%s(errno %d)",
+                    (unsigned long)BOOT_CONFIG_ENV_OFFSET, strerror(saved), saved);
+        return -1;
+    }
+    {
+        size_t diff = first_difference(expected, actual, BOOT_CONFIG_ENV_DATA_LENGTH);
+        if (diff < BOOT_CONFIG_ENV_DATA_LENGTH) {
+            close(fd);
+            set_reasonf(error, error_size,
+                        "读回校验不符 @0x%lX:写入 0x%02X,读到 0x%02X",
+                        (unsigned long)(BOOT_CONFIG_ENV_OFFSET + diff),
+                        expected[diff], actual[diff]);
+            free(expected);
+            free(actual);
+            return -1;
+        }
     }
     close(fd);
     free(expected);

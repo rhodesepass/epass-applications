@@ -16,7 +16,7 @@ typedef enum {
     SD_FORMAT_MODE_UNKNOWN = 0,
     /* NAND 启动：整卡重建为单个 FAT32 分区 (mmcblk0p1) */
     SD_FORMAT_MODE_FULL_CARD,
-    /* SD 启动：仅把数据分区 mmcblk0p3 重新格式化为 FAT */
+    /* SD 启动：仅把数据分区 mmcblk0p4 重新格式化为 FAT */
     SD_FORMAT_MODE_DATA_PARTITION
 } sd_format_mode_t;
 
@@ -66,6 +66,7 @@ bool sd_format_device_source_is_target_partition(const char *source);
 const char *sd_format_fdisk_script(void);
 int sd_format_find_tool(const char *name, const char *path_environment,
                         char *resolved, size_t resolved_size);
+int sd_format_parse_usb_func(const char *reply, char *function, size_t size);
 bool sd_format_capable(const sd_format_t *format);
 const char *sd_format_capability_reason(const sd_format_t *format);
 sd_format_mode_t sd_format_mode(const sd_format_t *format);

@@ -127,6 +127,23 @@ static void test_registry(void)
     assert(overlay_registry_find("not_registered") == NULL);
 }
 
+static void test_board_p01(void)
+{
+    static const char *const ALLOWED[] = {"spi1", "usbhost", "usbhs"};
+    const overlay_registry_t *registry = overlay_registry_get();
+    size_t index;
+
+    assert(overlay_board_of("p0.1") == OVERLAY_BOARD_P01);
+    assert(overlay_board_of("0.3") == OVERLAY_BOARD_MAIN);
+    assert(overlay_board_of(NULL) == OVERLAY_BOARD_MAIN);
+
+    for (index = 0U; index < registry->count; ++index) {
+        const overlay_registry_item_t *item = &registry->items[index];
+        bool expected = list_has(ALLOWED, 3U, item->id);
+        assert(overlay_registry_available(item, "p0.1") == expected);
+    }
+}
+
 static void test_format_safety_helpers(void)
 {
     const char *mountinfo =
@@ -135,7 +152,7 @@ static void test_format_safety_helpers(void)
         "/dev/mmcblk0p1 rw\n"
         "32 22 179:0 / /media/raw rw - ext4 /dev/mmcblk0 rw\n"
         "33 22 179:2 / / rw - ext4 /dev/mmcblk0p2 rw\n"
-        "34 22 179:3 / /sd rw - vfat /dev/mmcblk0p3 rw\n"
+        "34 22 179:4 / /sd rw - vfat /dev/mmcblk0p4 rw\n"
         "40 22 8:1 / /media/other rw - ext4 /dev/sda1 rw\n";
     sd_format_mounts_t mounts;
     sd_format_t format;
@@ -152,7 +169,7 @@ static void test_format_safety_helpers(void)
     assert(strcmp(mounts.paths[3], "/") == 0);
     assert(strcmp(mounts.paths[4], "/sd") == 0);
 
-    /* SD 启动模式：只允许动 mmcblk0p3，绝不能碰根分区 p2 */
+    /* SD 启动模式：只允许动 mmcblk0p4，绝不能碰根分区 p2 */
     assert(sd_format_mountinfo_collect(mountinfo, SD_FORMAT_MODE_DATA_PARTITION,
                                        &mounts) == 0);
     assert(mounts.count == 1U);
@@ -176,6 +193,28 @@ static void test_format_safety_helpers(void)
 
     assert(sd_format_find_tool("sh", "/bin:/usr/bin", tool, sizeof(tool)) == 0);
     assert(tool[0] == '/');
+
+    {
+        char function[32];
+        assert(sd_format_parse_usb_func(
+                   "OK state=ACTIVE func=mtp suspended=0", function,
+                   sizeof(function)) == 0);
+        assert(strcmp(function, "mtp") == 0);
+        assert(sd_format_parse_usb_func("OK state=GREETER func=greeter suspended=0",
+                                        function, sizeof(function)) == 0);
+        assert(strcmp(function, "greeter") == 0);
+        /* 功能名在末尾、没有尾随字段 */
+        assert(sd_format_parse_usb_func("OK func=epass", function,
+                                        sizeof(function)) == 0);
+        assert(strcmp(function, "epass") == 0);
+        assert(sd_format_parse_usb_func("ERR usage: status", function,
+                                        sizeof(function)) != 0);
+        assert(sd_format_parse_usb_func("OK state=ACTIVE suspended=0", function,
+                                        sizeof(function)) != 0);
+        assert(sd_format_parse_usb_func("OK func= suspended=0", function,
+                                        sizeof(function)) != 0);
+        assert(sd_format_parse_usb_func("OK func=mtp", function, 3U) != 0);
+    }
 
     sd_format_init(&format);
     assert(!sd_format_capable(&format));
@@ -338,6 +377,7 @@ int main(void)
     test_fido_store();
     test_boot_config();
     test_registry();
+    test_board_p01();
     test_format_safety_helpers();
     puts("system maintenance backend tests passed");
     return 0;

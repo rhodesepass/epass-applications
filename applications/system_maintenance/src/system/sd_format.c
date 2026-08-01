@@ -20,7 +20,7 @@
 
 #define SD_DEVICE "/dev/mmcblk0"
 #define SD_PARTITION_FULL "/dev/mmcblk0p1"
-#define SD_PARTITION_DATA "/dev/mmcblk0p3"
+#define SD_PARTITION_DATA "/dev/mmcblk0p4"
 #define SD_MOUNTPOINT "/sd"
 
 enum {
@@ -319,8 +319,8 @@ static int resolve_tools(sd_format_t *format)
                                    sizeof(format->refresh_path)) == 0) {
         format->refresh_uses_usbaioctl = false;
     } else {
-        set_error(format, "找不到 usbaioctl 或 usbctl");
-        return -1;
+        /* 刷新只是收尾的锦上添花,没有工具就跳过,不该让格式化本身失败 */
+        format->refresh_path[0] = '\0';
     }
     return 0;
 }
@@ -568,10 +568,108 @@ static int populate_without_marker(void)
 {
     (void)unlink(SD_MOUNTPOINT "/.epass_sd");
     if (mkdir(SD_MOUNTPOINT "/assets", 0755) != 0 && errno != EEXIST) return -1;
+    /* 主程序按 APPS_DIR_SD(/sd/app/)扫外部应用,格式化后要把这个坑位留好 */
+    if (mkdir(SD_MOUNTPOINT "/app", 0755) != 0 && errno != EEXIST) return -1;
     return create_text_file(
         SD_MOUNTPOINT "/README.txt",
         "电子通行证 SD 卡数据分区\n\n"
-        "该分区为 FAT 数据分区，可直接放置应用与素材文件。\n");
+        "该分区为 FAT 数据分区。\n"
+        "  app/    —— 外部应用,每个应用一个子目录\n"
+        "  assets/ —— 素材文件\n");
+}
+
+/* status 应答形如 "OK state=ACTIVE func=mtp suspended=0" */
+int sd_format_parse_usb_func(const char *reply, char *function, size_t size)
+{
+    const char *cursor;
+    size_t length = 0U;
+    if (reply == NULL || function == NULL || size == 0U) {
+        errno = EINVAL;
+        return -1;
+    }
+    function[0] = '\0';
+    if (strncmp(reply, "OK", 2U) != 0) {
+        errno = EPROTO;
+        return -1;
+    }
+    for (cursor = reply; (cursor = strstr(cursor, "func=")) != NULL; cursor += 5) {
+        /* 只认独立字段,别被别的键的后缀骗了 */
+        if (cursor != reply && cursor[-1] != ' ') continue;
+        cursor += 5;
+        while (cursor[length] != '\0' && !isspace((unsigned char)cursor[length])) {
+            ++length;
+        }
+        if (length == 0U || length >= size) {
+            errno = length == 0U ? EPROTO : ENAMETOOLONG;
+            return -1;
+        }
+        memcpy(function, cursor, length);
+        function[length] = '\0';
+        return 0;
+    }
+    errno = EPROTO;
+    return -1;
+}
+
+/* 同步跑一个命令并收集它的 stdout;失败返回 -1,成功返回退出码 */
+static int run_capture(const char *path, char *const arguments[],
+                       char *output, size_t size)
+{
+    int output_pipe[2];
+    pid_t child;
+    size_t used = 0U;
+    int status = 0;
+    if (pipe(output_pipe) != 0) return -1;
+    child = fork();
+    if (child == 0) {
+        (void)close(output_pipe[0]);
+        if (dup2(output_pipe[1], STDOUT_FILENO) < 0) _exit(126);
+        (void)close(output_pipe[1]);
+        execv(path, arguments);
+        _exit(127);
+    }
+    (void)close(output_pipe[1]);
+    if (child < 0) {
+        (void)close(output_pipe[0]);
+        return -1;
+    }
+    while (used + 1U < size) {
+        ssize_t got = read(output_pipe[0], output + used, size - used - 1U);
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) break;
+        used += (size_t)got;
+    }
+    output[used] = '\0';
+    (void)close(output_pipe[0]);
+    while (waitpid(child, &status, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    if (!WIFEXITED(status)) return -1;
+    return WEXITSTATUS(status);
+}
+
+static int query_usb_func(const sd_format_t *format, char *function, size_t size)
+{
+    char *arguments[] = {NULL, "status", NULL};
+    char reply[256];
+    arguments[0] = (char *)format->refresh_path;
+    if (run_capture(format->refresh_path, arguments, reply, sizeof(reply)) != 0) {
+        return -1;
+    }
+    return sd_format_parse_usb_func(reply, function, size);
+}
+
+/*
+ * 刷新只是让 MTP 重新扫盘。当前功能不是 MTP 时重新 select 会把 USB 从
+ * 用户正在用的功能上抢走,所以这种情况直接跳过。
+ */
+static bool refresh_wanted(const sd_format_t *format)
+{
+    char function[32];
+    if (format->refresh_path[0] == '\0') return false;
+    if (!format->refresh_uses_usbaioctl) return false; /* usbctl 无法查询当前功能 */
+    if (query_usb_func(format, function, sizeof(function)) != 0) return false;
+    return strcmp(function, "mtp") == 0;
 }
 
 static int spawn_refresh(sd_format_t *format)
@@ -586,6 +684,21 @@ static int spawn_refresh(sd_format_t *format)
     format->phase = SD_FORMAT_REFRESHING_MTP;
     format->progress = 95U;
     return 0;
+}
+
+static void finalize(sd_format_t *format)
+{
+    if (create_text_file(SD_MOUNTPOINT "/.epass_sd",
+                         "epass-sd-layout-v1\n") != 0 ||
+        create_text_file(SD_MOUNTPOINT "/.epass_sd", "") != 0) {
+        (void)unlink(SD_MOUNTPOINT "/.epass_sd");
+        set_error(format, "创建完成标记失败: %s", strerror(errno));
+        return;
+    }
+    format->phase = SD_FORMAT_COMPLETE;
+    format->progress = 100U;
+    format->capable = true;
+    format->error[0] = '\0';
 }
 
 static void after_child(sd_format_t *format, int child_kind)
@@ -613,23 +726,15 @@ static void after_child(sd_format_t *format, int child_kind)
             format->phase = SD_FORMAT_POPULATING;
             format->progress = 90U;
             if (populate_without_marker() != 0) {
-                set_error(format, "创建 assets/README 失败: %s", strerror(errno));
+                set_error(format, "创建 app/assets/README 失败: %s", strerror(errno));
+            } else if (!refresh_wanted(format)) {
+                finalize(format);
             } else if (spawn_refresh(format) != 0) {
                 set_error(format, "无法刷新 MTP");
             }
         }
     } else if (child_kind == CHILD_REFRESH) {
-        if (create_text_file(SD_MOUNTPOINT "/.epass_sd",
-                             "epass-sd-layout-v1\n") != 0 ||
-            create_text_file(SD_MOUNTPOINT "/.epass_sd", "") != 0) {
-            (void)unlink(SD_MOUNTPOINT "/.epass_sd");
-            set_error(format, "创建完成标记失败: %s", strerror(errno));
-        } else {
-            format->phase = SD_FORMAT_COMPLETE;
-            format->progress = 100U;
-            format->capable = true;
-            format->error[0] = '\0';
-        }
+        finalize(format);
     }
 }
 
