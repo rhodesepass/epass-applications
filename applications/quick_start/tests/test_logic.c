@@ -94,16 +94,23 @@ static void test_storage_parse(void)
 {
     const char *mtd =
         "dev:    size   erasesize  name\n"
-        "mtd0: 00100000 00020000 \"uboot\"\n"
-        "mtd3: 07600000 0001f000 \"rootfs\"\n";
-    unsigned long long size = 0;
-    assert(storage_parse_mtd(mtd, 3, &size));
-    assert(size == 0x07600000ULL);
-    assert(storage_parse_mtd(mtd, 0, NULL)); /* size_out 可为 NULL */
-    assert(!storage_parse_mtd(mtd, 1, NULL));
-    /* "mtd3" 不能被 "mtd30" 之类误命中: 前缀含冒号 */
-    assert(!storage_parse_mtd("mtd30: 00010000 00001000 \"x\"\n", 3, NULL));
-    assert(!storage_parse_mtd(NULL, 3, NULL));
+        "mtd0: 000e0000 00020000 \"u-boot\"\n"
+        "mtd1: 00020000 00020000 \"bootenv\"\n"
+        "mtd2: 00600000 00020000 \"boot\"\n"
+        "mtd3: 01c00000 00020000 \"rootfs\"\n"
+        "mtd4: 05d00000 00020000 \"data\"\n";
+    int index = -1;
+    assert(storage_parse_mtd_label(mtd, "rootfs", &index) && index == 3);
+    assert(storage_parse_mtd_label(mtd, "data", &index) && index == 4);
+    assert(storage_parse_mtd_label(mtd, "u-boot", &index) && index == 0);
+    assert(storage_parse_mtd_label(mtd, "boot", &index) && index == 2);
+    assert(storage_parse_mtd_label(mtd, "rootfs", NULL)); /* index_out 可为 NULL */
+    assert(!storage_parse_mtd_label(mtd, "share", NULL));
+    /* label 要整个匹配, 不能被前缀命中 */
+    assert(!storage_parse_mtd_label(mtd, "root", NULL));
+    assert(!storage_parse_mtd_label(mtd, "", NULL));
+    assert(!storage_parse_mtd_label(NULL, "rootfs", NULL));
+    assert(!storage_parse_mtd_label(mtd, NULL, NULL));
 
     unsigned long long bytes = 0;
     assert(storage_parse_block_sectors("31116288\n", &bytes));

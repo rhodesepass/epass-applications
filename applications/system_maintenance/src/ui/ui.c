@@ -2,6 +2,7 @@
 
 #include "../system/boot_config.h"
 #include "../system/boot_source.h"
+#include "../system/factory_reset.h"
 #include "../system/fido_store.h"
 #include "../system/overlay_registry.h"
 #include "../system/sd_format.h"
@@ -27,6 +28,7 @@ typedef enum {
     VIEW_SAVE_CONFIRM,
     VIEW_FORMAT_CONFIRM,
     VIEW_FORMAT_PROGRESS,
+    VIEW_FACTORY_RESET_CONFIRM,
     VIEW_REBOOT_CONFIRM,
     VIEW_EXIT_CONFIRM,
     VIEW_FIDO_MENU,
@@ -62,6 +64,7 @@ struct maintenance_ui {
 
     boot_config_t *config;
     sd_format_t formatter;
+    factory_reset_t factory_reset;
     system_info_t sysinfo;
     boot_source_t boot_source;
     fido_store_key_t *fido_keys;
@@ -81,7 +84,7 @@ struct maintenance_ui {
 
 static const char *const MAIN_ITEMS[] = {
     "接口 Overlay", "扩展 Overlay", "查看启动配置", "保存并应用",
-    "FIDO 令牌", "格式化数据盘", "重启系统", "退出"
+    "FIDO 令牌", "格式化数据盘", "恢复出厂设置", "重启系统", "退出"
 };
 #define MAIN_ITEM_COUNT ((int)(sizeof(MAIN_ITEMS) / sizeof(MAIN_ITEMS[0])))
 
@@ -323,6 +326,10 @@ static void render_main(maintenance_ui_t *ui)
             }
         }
         if (i == 5 && !sd_format_capable(&ui->formatter)) {
+            suffix = "（不可用）";
+            enabled = false;
+        }
+        if (i == 6 && !factory_reset_capable(&ui->factory_reset)) {
             suffix = "（不可用）";
             enabled = false;
         }
@@ -659,6 +666,21 @@ static void activate_main(maintenance_ui_t *ui)
         }
         break;
     case 6:
+        if(!factory_reset_capable(&ui->factory_reset)) {
+            show_message(ui, "无法恢复出厂",
+                         factory_reset_reason(&ui->factory_reset), VIEW_MAIN);
+        } else {
+            open_confirm(ui, "危险操作",
+                         "将清空所有设置、已安装的应用\n"
+                         "和用户数据，回到出厂状态。\n\n"
+                         "确认后立即重启，\n"
+                         "清理在开机时自动进行。\n\n"
+                         "固件版本不变，\n"
+                         "SD 卡数据盘不受影响。",
+                         VIEW_FACTORY_RESET_CONFIRM);
+        }
+        break;
+    case 7:
         open_confirm(ui, "确认重启", "确定立即重启系统？", VIEW_REBOOT_CONFIRM);
         break;
     default:
@@ -687,6 +709,7 @@ maintenance_ui_t *maintenance_ui_create(maintenance_platform_t *platform)
         boot_config_load(ui->config, ui->load_error, sizeof(ui->load_error)) == 0;
     sd_format_init(&ui->formatter);
     (void)sd_format_preflight(&ui->formatter);
+    factory_reset_probe(&ui->factory_reset);
     (void)system_info_load(&ui->sysinfo);
     {
         boot_source_probe_t probe;
@@ -849,6 +872,27 @@ void maintenance_ui_handle_key(maintenance_ui_t *ui, maintenance_key_t key)
             }
         } else if(key == MAINTENANCE_KEY_BACK && sd_format_cancel(&ui->formatter)) {
             update_format_progress(ui);
+        }
+    } else if(ui->view == VIEW_FACTORY_RESET_CONFIRM) {
+        if(key == MAINTENANCE_KEY_BACK) {
+            close_msgbox(ui);
+            render_main(ui);
+        } else if(key == MAINTENANCE_KEY_ENTER) {
+            char error[256];
+            if(factory_reset_arm(&ui->factory_reset, error, sizeof(error)) != 0) {
+                show_message(ui, "无法恢复出厂", error, VIEW_MAIN);
+            } else {
+                sync();
+                if(reboot(RB_AUTOBOOT) != 0) {
+                    /* 标志已经落盘, 无论怎么重启都会清 —— 说清楚, 别让用户
+                     * 以为取消了 */
+                    char text[320];
+                    snprintf(text, sizeof(text),
+                             "%s\n\n恢复出厂已排定，下次开机时执行。",
+                             strerror(errno));
+                    show_message(ui, "重启失败", text, VIEW_MAIN);
+                }
+            }
         }
     } else if(ui->view == VIEW_REBOOT_CONFIRM) {
         if(key == MAINTENANCE_KEY_BACK) {

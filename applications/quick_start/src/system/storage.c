@@ -16,23 +16,30 @@
 #define SYSLOG_ACTION_READ_ALL 3
 #endif
 
-/* NAND 上承载 rootfs 的 UBI 分区 (device-tree/cmdline 里的 ubi.mtd=3) */
-#define UBI_MTD_INDEX 3
-#define SD_BLOCK      "mmcblk0"
+/* NAND 上组成"系统盘"的两个 UBI 分区 (cmdline: ubi.mtd=rootfs ubi.mtd=data)。
+ * data 是系统的可写层, 容量占大头, 坏块要跟 rootfs 一起算才是整颗的健康度 */
+#define MTD_LABEL_ROOTFS "rootfs"
+#define MTD_LABEL_DATA   "data"
+#define SD_BLOCK         "mmcblk0"
 
-bool storage_parse_mtd(const char *proc_mtd, int index,
-                       unsigned long long *size_out)
+bool storage_parse_mtd_label(const char *proc_mtd, const char *label,
+                             int *index_out)
 {
-    if(!proc_mtd) return false;
-    char key[16];
-    int klen = snprintf(key, sizeof(key), "mtd%d:", index);
+    if(!proc_mtd || !label) return false;
+    size_t llen = strlen(label);
 
     for(const char *p = proc_mtd; p; p = strchr(p, '\n')) {
         if(*p == '\n') p++;
-        if(strncmp(p, key, (size_t)klen) != 0) continue;
-        unsigned long long size = 0;
-        if(sscanf(p + klen, " %llx", &size) != 1) return false;
-        if(size_out) *size_out = size;
+        int index = 0;
+        if(sscanf(p, "mtd%d:", &index) != 1) continue;
+
+        const char *eol = strchr(p, '\n');
+        const char *quote = strchr(p, '"');
+        if(!quote || (eol && quote > eol)) continue;
+        quote++;
+        if(strncmp(quote, label, llen) != 0 || quote[llen] != '"') continue;
+
+        if(index_out) *index_out = index;
         return true;
     }
     return false;
@@ -188,13 +195,26 @@ static bool read_ubi_via_attach(int mtd_index, int *bad, int *reserved)
     return ok;
 }
 
+/* 一个 mtd 分区的坏块统计: 已挂着就读 sysfs, 没挂就临时挂 */
+static bool probe_ubi_partition(int mtd_index, int *bad, int *reserved)
+{
+    int dev = find_attached_ubi(mtd_index);
+    if(dev >= 0) return read_ubi_stats(dev, bad, reserved);
+    return read_ubi_via_attach(mtd_index, bad, reserved);
+}
+
 void storage_probe(storage_info_t *out)
 {
     memset(out, 0, sizeof(*out));
 
+    int rootfs_mtd = -1;
+    int data_mtd = -1;
     char mtd[1024];
-    if(read_text_file("/proc/mtd", mtd, sizeof(mtd)))
-        out->nand_present = storage_parse_mtd(mtd, UBI_MTD_INDEX, NULL);
+    if(read_text_file("/proc/mtd", mtd, sizeof(mtd))) {
+        storage_parse_mtd_label(mtd, MTD_LABEL_ROOTFS, &rootfs_mtd);
+        storage_parse_mtd_label(mtd, MTD_LABEL_DATA, &data_mtd);
+    }
+    out->nand_present = rootfs_mtd >= 0;
 
     {
         char dmesg[65536];
@@ -203,12 +223,19 @@ void storage_probe(storage_info_t *out)
     }
 
     if(out->nand_present) {
-        int dev = find_attached_ubi(UBI_MTD_INDEX);
-        if(dev >= 0)
-            out->ubi_ok = read_ubi_stats(dev, &out->ubi_bad, &out->ubi_reserved);
-        else
-            out->ubi_ok = read_ubi_via_attach(UBI_MTD_INDEX,
-                                              &out->ubi_bad, &out->ubi_reserved);
+        /* 两个分区分别统计后相加。data 在首次刷机前还没建 UBI, 挂不上就当它
+         * 不存在, 不能因此把整个 NAND 判成读取失败 */
+        int bad = 0, reserved = 0;
+        if(probe_ubi_partition(rootfs_mtd, &bad, &reserved)) {
+            out->ubi_ok = true;
+            out->ubi_bad += bad;
+            out->ubi_reserved += reserved;
+        }
+        if(data_mtd >= 0 && probe_ubi_partition(data_mtd, &bad, &reserved)) {
+            out->ubi_ok = true;
+            out->ubi_bad += bad;
+            out->ubi_reserved += reserved;
+        }
     }
 
     char size[32];

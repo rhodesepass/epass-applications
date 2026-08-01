@@ -3,9 +3,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "../src/system/boot_config.h"
 #include "../src/system/boot_source.h"
+#include "../src/system/factory_reset.h"
 #include "../src/system/fido_store.h"
 #include "../src/system/overlay_registry.h"
 #include "../src/system/sd_format.h"
@@ -370,6 +372,62 @@ static void test_fido_store(void)
     }
 }
 
+static void test_factory_reset(void)
+{
+    /* pivot_root 之后的真实形态: 根是 overlay, 旧根留在 /rom */
+    const char *overlay_root =
+        "21 1 0:19 / /rom rw,noatime - ubifs ubi0:rootfs rw\n"
+        "22 21 0:20 / / rw,noatime - overlay overlayfs:root "
+        "rw,lowerdir=/,upperdir=/overlay/upper,workdir=/overlay/work\n"
+        "23 22 0:6 / /dev rw - devtmpfs devtmpfs rw\n";
+    assert(factory_reset_root_is_overlay(overlay_root));
+
+    /* 老固件: 根直接是 ubifs, 没有可清的 upper */
+    assert(!factory_reset_root_is_overlay(
+        "21 1 0:19 / / rw,noatime - ubifs ubi0:rootfs rw\n"));
+    /* overlay 挂在别处不算 —— 只有根是 overlay 才谈得上恢复出厂 */
+    assert(!factory_reset_root_is_overlay(
+        "21 1 0:19 / / rw - ext4 /dev/mmcblk0p2 rw\n"
+        "22 21 0:20 / /mnt/x rw - overlay overlayfs:x rw,lowerdir=/a\n"));
+    /* 可选字段(shared/master)会把 " - " 往后推, 不能按固定列号取 fstype */
+    assert(factory_reset_root_is_overlay(
+        "22 21 0:20 / / rw shared:1 master:2 - overlay overlayfs:root rw\n"));
+    assert(!factory_reset_root_is_overlay("22 21 0:20 / / rw\n"));
+    assert(!factory_reset_root_is_overlay(""));
+    assert(!factory_reset_root_is_overlay(NULL));
+
+    {
+        char path[] = "/tmp/epass_factory_reset_XXXXXX";
+        char error[256];
+        int fd = mkstemp(path);
+        assert(fd >= 0);
+        close(fd);
+        assert(unlink(path) == 0);
+
+        assert(factory_reset_write_marker(path, error, sizeof(error)) == 0);
+        assert(access(path, F_OK) == 0);
+        /* 重复排定要幂等 */
+        assert(factory_reset_write_marker(path, error, sizeof(error)) == 0);
+        assert(unlink(path) == 0);
+
+        error[0] = '\0';
+        assert(factory_reset_write_marker("/nonexistent_dir/marker",
+                                          error, sizeof(error)) != 0);
+        assert(error[0] != '\0');
+    }
+
+    {
+        factory_reset_t state;
+        char error[256];
+        memset(&state, 0, sizeof(state));
+        snprintf(state.reason, sizeof(state.reason), "测试原因");
+        /* 探测说不行时不能落标志 */
+        assert(factory_reset_arm(&state, error, sizeof(error)) != 0);
+        assert(strcmp(error, "测试原因") == 0);
+        assert(access(FACTORY_RESET_MARKER, F_OK) != 0);
+    }
+}
+
 int main(void)
 {
     test_boot_source();
@@ -379,6 +437,7 @@ int main(void)
     test_registry();
     test_board_p01();
     test_format_safety_helpers();
+    test_factory_reset();
     puts("system maintenance backend tests passed");
     return 0;
 }

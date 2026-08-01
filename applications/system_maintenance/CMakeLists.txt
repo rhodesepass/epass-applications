@@ -3,6 +3,7 @@ set(APPLICATION_NAME system_maintenance)
 add_library(system_maintenance_core STATIC
     src/system/boot_config.c
     src/system/boot_source.c
+    src/system/factory_reset.c
     src/system/fido_store.c
     src/system/overlay_registry.c
     src/system/sd_format.c

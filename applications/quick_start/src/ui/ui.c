@@ -642,6 +642,7 @@ static void build_page(tutorial_ui_t *ui)
         build_shot_page(ui, "系统维护", "applist",
             "更详细的设置可在 应用-系统维护 里打开:\n"
             "· 格式化数据盘\n"
+            "· 恢复出厂设置\n"
             "· 设置拓展口功能\n"
             "· 维护 FIDO 令牌\n"
             "· #78c8ff 启动USB高速模式#\n"
