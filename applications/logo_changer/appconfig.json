@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "app_ver": 1,
+  "name": "开机Logo更换",
+  "uuid": "c58bc70d-4609-4599-9303-ec4f1f0dd2f3",
+  "description": "选择图片替换开机Logo（写入boot分区，重启生效）",
+  "icon": "icon.png",
+  "executable": {
+    "file": "logo_changer"
+  },
+  "type": "fg",
+  "screens": ["360x640"]
+}
