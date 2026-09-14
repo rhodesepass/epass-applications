@@ -26,9 +26,28 @@ unsigned sysinfo_round_meminfo_mb(unsigned long memtotal_kb)
     return (mb + 7) / 8 * 8;
 }
 
+bool sysinfo_parse_cma_mb(const char *meminfo, unsigned *mb_out)
+{
+    if(!meminfo) return false;
+    for(const char *p = meminfo; p; p = strchr(p, '\n')) {
+        if(p[0] == '\n') p++;
+        unsigned long kb = 0;
+        if(sscanf(p, "CmaTotal: %lu kB", &kb) == 1) {
+            *mb_out = (unsigned)(kb / 1024);
+            return true;
+        }
+    }
+    return false;
+}
+
 bool sysinfo_mem_is_expected(unsigned mb)
 {
     return mb == 64;
+}
+
+bool sysinfo_cma_is_expected(unsigned mb)
+{
+    return mb == 32;
 }
 
 sysinfo_boot_t sysinfo_parse_boot_source(const char *cmdline)
@@ -72,6 +91,19 @@ bool sysinfo_read_memory_mb(unsigned *mb_out)
     if(kb == 0) return false;
     *mb_out = sysinfo_round_meminfo_mb(kb);
     return true;
+}
+
+bool sysinfo_read_cma_mb(unsigned *mb_out)
+{
+    FILE *fp = fopen("/proc/meminfo", "r");
+    if(!fp) return false;
+    char line[128];
+    bool found = false;
+    while(fgets(line, sizeof(line), fp)) {
+        if(sysinfo_parse_cma_mb(line, mb_out)) { found = true; break; }
+    }
+    fclose(fp);
+    return found;
 }
 
 sysinfo_boot_t sysinfo_read_boot_source(void)

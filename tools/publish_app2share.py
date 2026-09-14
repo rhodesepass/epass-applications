@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
-"""把 applications/<app> 打成 app2share 商店包并生成 manifest.json。
+"""把应用打成 app2share 商店包并生成 manifest.json。
 
 规约见 ../devman_web/public/app2share/README.md:
   apps/<name>_v<app_ver>.zip + previews/ + manifest.json
 
+来源两类:
+  - applications/<app>/  — 本仓库源码应用,zip 内容来自 dist/<app>/
+  - third_party_app/*.zip — 群友预编译包(内含 <app>/appconfig.json)
+
 用法:
   tools/publish_app2share.py [--build] [--out DIR] [--changelog APP=文本] [app ...]
 
-默认处理全部带 appconfig.json 的应用;产物写到 --out
-(默认 ../devman_web/public/app2share)。zip 内容来自 dist/<app>/,
-appconfig.json 始终用源码侧(保证 app_ver/uuid 与商店一致)。
+默认处理全部可发现的应用;产物写到 --out
+(默认 ../devman_web/public/app2share)。本仓库应用的 appconfig.json
+始终用源码侧(保证 app_ver/uuid 与商店一致);第三方直接用 zip 内配置。
+--build 只对本仓库应用生效(调用 package_app.sh)。
 """
 
 from __future__ import annotations
@@ -20,31 +25,92 @@ import shutil
 import subprocess
 import sys
 import zipfile
-from pathlib import Path
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
 APPS_DIR = ROOT / "applications"
+THIRD_PARTY_DIR = ROOT / "third_party_app"
 DIST_DIR = ROOT / "dist"
 DEFAULT_OUT = ROOT.parent / "devman_web" / "public" / "app2share"
 
 TYPE_BADGE = {"fg": "前台", "bg": "后台", "fg_ext": "扩展启动"}
 
 
-def list_apps(names: list[str] | None) -> list[str]:
+@dataclass(frozen=True)
+class AppSource:
+    name: str
+    kind: str  # "local" | "third_party"
+    # local: applications/<app>; third_party: 预编译 zip 路径
+    path: Path
+
+
+def discover_app_in_zip(zip_path: Path) -> str | None:
+    """从 zip 顶层找唯一的 <app>/appconfig.json,返回 app 名。"""
+    with zipfile.ZipFile(zip_path) as zf:
+        found: list[str] = []
+        for name in zf.namelist():
+            parts = PurePosixPath(name).parts
+            if len(parts) == 2 and parts[1] == "appconfig.json":
+                found.append(parts[0])
+        if len(found) == 1:
+            return found[0]
+    return None
+
+
+def scan_third_party() -> dict[str, Path]:
+    """app 名 → 最新第三方 zip。同名多包时取 mtime 最新。"""
+    if not THIRD_PARTY_DIR.is_dir():
+        return {}
+    result: dict[str, Path] = {}
+    for zip_path in sorted(THIRD_PARTY_DIR.glob("*.zip")):
+        app = discover_app_in_zip(zip_path)
+        if not app:
+            print(f"  skip {zip_path.name}: 找不到唯一 <app>/appconfig.json", file=sys.stderr)
+            continue
+        prev = result.get(app)
+        if prev is None or zip_path.stat().st_mtime >= prev.stat().st_mtime:
+            result[app] = zip_path
+    return result
+
+
+def list_apps(names: list[str] | None) -> list[AppSource]:
+    third = scan_third_party()
+    local_names = {
+        p.name
+        for p in APPS_DIR.iterdir()
+        if p.is_dir() and (p / "appconfig.json").is_file()
+    } if APPS_DIR.is_dir() else set()
+
     if names:
-        return names
-    apps = []
-    for p in sorted(APPS_DIR.iterdir()):
-        if p.is_dir() and (p / "appconfig.json").is_file():
-            apps.append(p.name)
-    return apps
+        sources: list[AppSource] = []
+        for name in names:
+            if name in local_names:
+                sources.append(AppSource(name, "local", APPS_DIR / name))
+            elif name in third:
+                sources.append(AppSource(name, "third_party", third[name]))
+            else:
+                raise SystemExit(
+                    f"找不到应用 {name!r}(查了 applications/ 与 third_party_app/)"
+                )
+        return sources
+
+    sources = [
+        AppSource(name, "local", APPS_DIR / name)
+        for name in sorted(local_names)
+    ]
+    for name in sorted(third):
+        if name in local_names:
+            print(
+                f"  warn: {name} 同时存在于 applications/ 与 third_party_app/, 用本仓库源码",
+                file=sys.stderr,
+            )
+            continue
+        sources.append(AppSource(name, "third_party", third[name]))
+    return sources
 
 
-def load_config(app: str) -> dict:
-    path = APPS_DIR / app / "appconfig.json"
-    if not path.is_file():
-        raise FileNotFoundError(f"没有 {path}")
-    cfg = json.loads(path.read_text(encoding="utf-8"))
+def validate_config(app: str, cfg: dict) -> dict:
     for key in ("uuid", "name", "executable"):
         if key not in cfg:
             raise ValueError(f"{app}: appconfig.json 缺 {key}")
@@ -54,6 +120,20 @@ def load_config(app: str) -> dict:
     if not isinstance(app_ver, int) or app_ver < 0:
         raise ValueError(f"{app}: app_ver 须为非负整数, 实际 {app_ver!r}")
     return cfg
+
+
+def load_config(src: AppSource) -> dict:
+    if src.kind == "local":
+        path = src.path / "appconfig.json"
+        if not path.is_file():
+            raise FileNotFoundError(f"没有 {path}")
+        cfg = json.loads(path.read_text(encoding="utf-8"))
+        return validate_config(src.name, cfg)
+
+    with zipfile.ZipFile(src.path) as zf:
+        raw = zf.read(f"{src.name}/appconfig.json")
+    cfg = json.loads(raw.decode("utf-8"))
+    return validate_config(src.name, cfg)
 
 
 def uuid_prefix(uuid: str) -> str:
@@ -80,7 +160,7 @@ def ensure_built(app: str) -> None:
     subprocess.run([str(script), app], cwd=ROOT, check=True)
 
 
-def make_zip(app: str, cfg: dict, zip_path: Path) -> None:
+def make_zip_local(app: str, cfg: dict, zip_path: Path) -> None:
     dist = DIST_DIR / app
     if not dist.is_dir():
         raise FileNotFoundError(
@@ -108,41 +188,70 @@ def make_zip(app: str, cfg: dict, zip_path: Path) -> None:
         zf.writestr(f"{app}/appconfig.json", src_cfg)
 
 
+def make_zip_third_party(src_zip: Path, zip_path: Path) -> None:
+    zip_path.parent.mkdir(parents=True, exist_ok=True)
+    if zip_path.resolve() != src_zip.resolve():
+        shutil.copy2(src_zip, zip_path)
+
+
+def copy_icon_local(app: str, icon_rel: Path) -> None:
+    icon_src = APPS_DIR / app / "icon.png"
+    if not icon_src.is_file():
+        icon_src = DIST_DIR / app / "icon.png"
+    if not icon_src.is_file():
+        raise FileNotFoundError(f"{app}: 没有 icon.png")
+    icon_rel.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(icon_src, icon_rel)
+
+
+def copy_icon_third_party(src: AppSource, icon_rel: Path) -> None:
+    member = f"{src.name}/icon.png"
+    with zipfile.ZipFile(src.path) as zf:
+        try:
+            data = zf.read(member)
+        except KeyError as e:
+            raise FileNotFoundError(f"{src.name}: zip 内没有 {member}") from e
+    icon_rel.parent.mkdir(parents=True, exist_ok=True)
+    icon_rel.write_bytes(data)
+
+
 def process_app(
-    app: str,
+    src: AppSource,
     out: Path,
     *,
     do_build: bool,
     changelog: str | None,
     old_entries: dict[str, dict],
 ) -> dict:
-    cfg = load_config(app)
+    cfg = load_config(src)
     if do_build:
-        ensure_built(app)
+        if src.kind == "local":
+            ensure_built(src.name)
+        else:
+            print(f"  skip --build(第三方预编译包)")
 
     app_ver = int(cfg.get("app_ver", 0))
     uuid = cfg["uuid"]
     prefix = uuid_prefix(uuid)
 
-    zip_name = f"{app}_v{app_ver}.zip"
+    zip_name = f"{src.name}_v{app_ver}.zip"
     zip_rel = f"apps/{zip_name}"
     zip_path = out / zip_rel
-    make_zip(app, cfg, zip_path)
-
-    icon_src = APPS_DIR / app / "icon.png"
-    if not icon_src.is_file():
-        # 回退到 dist 里的
-        icon_src = DIST_DIR / app / "icon.png"
-    if not icon_src.is_file():
-        raise FileNotFoundError(f"{app}: 没有 icon.png")
+    if src.kind == "local":
+        make_zip_local(src.name, cfg, zip_path)
+    else:
+        make_zip_third_party(src.path, zip_path)
 
     icon_rel = f"previews/{prefix}_icon.png"
-    (out / "previews").mkdir(parents=True, exist_ok=True)
-    shutil.copy2(icon_src, out / icon_rel)
+    icon_path = out / icon_rel
+    if src.kind == "local":
+        copy_icon_local(src.name, icon_path)
+    else:
+        copy_icon_third_party(src, icon_path)
 
     entry = {
         "uuid": uuid,
-        "name": cfg.get("name", app),
+        "name": cfg.get("name", src.name),
         "desc": cfg.get("description", ""),
         "app_ver": app_ver,
         "ver_name": f"{app_ver}.0.0",
@@ -150,7 +259,7 @@ def process_app(
         "icon": icon_rel,
         "download_url": zip_rel,
         "badges": build_badges(cfg),
-        "zip": f"{app}.zip",
+        "zip": f"{src.name}.zip",
     }
     if entry["app_type"] is None:
         del entry["app_type"]
@@ -197,12 +306,12 @@ def main() -> int:
     parser.add_argument(
         "apps",
         nargs="*",
-        help="应用目录名(默认全部)",
+        help="应用名(applications/ 或 third_party_app/ 里的目录名,默认全部)",
     )
     parser.add_argument(
         "--build",
         action="store_true",
-        help="先调用 package_app.sh 交叉编译再打包",
+        help="对本仓库应用先调用 package_app.sh 交叉编译再打包(第三方忽略)",
     )
     parser.add_argument(
         "--out",
@@ -238,14 +347,15 @@ def main() -> int:
 
     entries: list[dict] = []
     errors = 0
-    for app in apps:
-        print(f"[{app}]")
+    for src in apps:
+        tag = "third_party" if src.kind == "third_party" else "local"
+        print(f"[{src.name}] ({tag})")
         try:
             entry = process_app(
-                app,
+                src,
                 out,
                 do_build=args.build,
-                changelog=changelogs.get(app),
+                changelog=changelogs.get(src.name),
                 old_entries=old,
             )
             entries.append(entry)

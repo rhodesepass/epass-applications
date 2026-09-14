@@ -340,14 +340,20 @@ static void build_page_selftest(tutorial_ui_t *ui)
                      boot == SYSINFO_BOOT_SD ? "SD 卡" : "未知   WARNING",
                      boot_ok ? COL_TEXT : COL_WARN);
 
-    /* 实际内存 */
-    unsigned mb = 0;
+    /* 实际内存 + CMA (显示层和视频都从 CMA 拿大块连续内存, 少了会直接跑不起来) */
+    unsigned mb = 0, cma_mb = 0;
     bool mem_ok = false;
-    if(sysinfo_read_memory_mb(&mb)) {
-        mem_ok = sysinfo_mem_is_expected(mb);
-        snprintf(text, sizeof(text), "%u MB   %s", mb, mem_ok ? "OK" : "WARNING");
-    } else {
-        snprintf(text, sizeof(text), "读取失败   WARNING");
+    bool ram_ok = sysinfo_read_memory_mb(&mb) && sysinfo_mem_is_expected(mb);
+    bool cma_ok = sysinfo_read_cma_mb(&cma_mb) && sysinfo_cma_is_expected(cma_mb);
+    mem_ok = ram_ok && cma_ok;
+    {
+        char ram_txt[24], cma_txt[24];
+        if(mb) snprintf(ram_txt, sizeof(ram_txt), "%uM", mb);
+        else strcpy(ram_txt, "读取失败");
+        if(cma_mb) snprintf(cma_txt, sizeof(cma_txt), "CMA %uM", cma_mb);
+        else strcpy(cma_txt, "无 CMA");
+        snprintf(text, sizeof(text), "%s / %s   %s", ram_txt, cma_txt,
+                 mem_ok ? "OK" : "WARNING");
     }
     if(!mem_ok) ui->warn_static = true;
     y = selftest_row(ui, x, y, "实际内存", text, mem_ok ? COL_OK : COL_WARN);

@@ -44,6 +44,31 @@ static void test_meminfo_round(void)
     assert(sysinfo_round_meminfo_mb(29000) == 32);  /* 32MB 板 ~28.3MB -> 32 */
 }
 
+static void test_cma_parse(void)
+{
+    const char *meminfo =
+        "MemTotal:          57344 kB\n"
+        "MemFree:           30000 kB\n"
+        "CmaTotal:          32768 kB\n"
+        "CmaFree:           32000 kB\n";
+    unsigned mb = 0;
+    assert(sysinfo_parse_cma_mb(meminfo, &mb));
+    assert(mb == 32);
+    assert(sysinfo_cma_is_expected(mb));
+
+    /* 只有 16MB CMA: 显示层 + 视频不够用, 应触发 WARNING */
+    assert(sysinfo_parse_cma_mb("CmaTotal:          16384 kB\n", &mb));
+    assert(mb == 16);
+    assert(!sysinfo_cma_is_expected(mb));
+
+    /* CmaFree 不能被误当成 CmaTotal */
+    assert(!sysinfo_parse_cma_mb("CmaFree:           32000 kB\n", &mb));
+    /* 内核未开 CMA: /proc/meminfo 里根本没这两行 */
+    assert(!sysinfo_parse_cma_mb("MemTotal:          57344 kB\n", &mb));
+    assert(!sysinfo_parse_cma_mb("", &mb));
+    assert(!sysinfo_parse_cma_mb(NULL, &mb));
+}
+
 static void test_ve_verdict(void)
 {
     unsigned pct = 0;
@@ -141,6 +166,7 @@ int main(void)
 {
     test_memory_reg_parse();
     test_meminfo_round();
+    test_cma_parse();
     test_ve_verdict();
     test_boot_source();
     test_storage_parse();
