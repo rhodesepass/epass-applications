@@ -1,0 +1,13 @@
+set(vterm vendor/libvterm-0.3.3)
+file(GLOB vterm_sources ${vterm}/src/*.c)
+add_library(terminal_vterm STATIC ${vterm_sources})
+target_include_directories(terminal_vterm PUBLIC ${vterm}/include)
+
+add_executable(terminal src/main.c src/session.c ../ebook_reader/src/port/platform.c)
+target_include_directories(terminal PRIVATE ../ebook_reader/src/port ${LIBDRM_INCLUDE_DIRS})
+target_compile_options(terminal PRIVATE -Wall -Wextra)
+target_compile_definitions(terminal PRIVATE TERMINAL_FONT_PATH="/app/terminal/assets/DejaVuSansMono.ttf")
+target_link_libraries(terminal PRIVATE terminal_vterm media_ui hal_display util m)
+install(TARGETS terminal DESTINATION terminal COMPONENT applications)
+install(FILES appconfig.json icon.png serial-session.sh DESTINATION terminal COMPONENT applications)
+install(DIRECTORY assets DESTINATION terminal COMPONENT applications)

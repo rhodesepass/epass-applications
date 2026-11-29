@@ -1,0 +1,151 @@
+#define _GNU_SOURCE
+#include "session.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <pty.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static int master = -1;
+static pid_t shell;
+static int local_master = -1;
+static pid_t serial;
+static char pending[4096];
+static size_t queued;
+
+bool session_open(int rows, int cols, const char *script)
+{
+    struct winsize size = {.ws_row = rows, .ws_col = cols};
+    shell = forkpty(&master, NULL, NULL, &size);
+    if (shell == 0) {
+        setenv("TERM", "xterm", 1);
+        if (script) {
+            char *path = realpath(script, NULL);
+            if (path) {
+                struct stat st;
+                const mode_t execute = S_IXUSR | S_IXGRP | S_IXOTH;
+                if (stat(path, &st) == 0 && S_ISREG(st.st_mode) &&
+                    (st.st_mode & execute) != execute && chmod(path, st.st_mode | execute) < 0)
+                    perror("添加脚本执行权限");
+                execl("/bin/sh", "sh", "-c",
+                      "cd \"${1%/*}/\" && /bin/sh \"$1\"; "
+                      "printf '\\n脚本退出码：%d\\n' \"$?\"; exec /bin/sh -i",
+                      "terminal", path, (char *)NULL);
+                free(path);
+            }
+            perror(script);
+        }
+        const char *home = getenv("HOME");
+        if (home && chdir(home) < 0) unsetenv("PWD");
+        execl("/bin/sh", "sh", "-i", (char *)NULL);
+        _exit(127);
+    }
+    if (shell < 0) return false;
+    if (fcntl(master, F_SETFD, FD_CLOEXEC) < 0 || fcntl(master, F_SETFL, O_NONBLOCK) < 0) {
+        session_close();
+        return false;
+    }
+    return true;
+}
+
+bool session_is_serial(void) { return local_master >= 0; }
+
+bool session_start_serial(int rows, int cols, const serial_params_t *params)
+{
+    if (session_is_serial() || queued) return false;
+    struct winsize size = {.ws_row = rows, .ws_col = cols};
+    int fd;
+    pid_t parent = getpid();
+    pid_t pid = forkpty(&fd, NULL, NULL, &size);
+    if (pid == 0) {
+        char owner[32];
+        snprintf(owner, sizeof(owner), "%ld", (long)parent);
+        execl("/bin/sh", "sh", "/app/terminal/serial-session.sh", owner,
+              params->baud, params->bits, params->parity, params->stop, params->flow, (char *)NULL);
+        _exit(127);
+    }
+    if (pid < 0) return false;
+    if (fcntl(fd, F_SETFL, O_NONBLOCK) < 0) {
+        close(fd);
+        kill(pid, SIGTERM);
+        waitpid(pid, NULL, 0);
+        return false;
+    }
+    local_master = master;
+    master = fd;
+    serial = pid;
+    return true;
+}
+
+void session_stop_serial(void)
+{
+    if (serial > 0) kill(serial, SIGTERM);
+}
+
+static void restore_shell(void)
+{
+    close(master);
+    master = local_master;
+    local_master = -1;
+    while (waitpid(serial, NULL, 0) < 0 && errno == EINTR) {}
+    serial = 0;
+    queued = 0;
+}
+
+void session_resize(int rows, int cols)
+{
+    struct winsize size = {.ws_row = rows, .ws_col = cols};
+    if (master >= 0) ioctl(master, TIOCSWINSZ, &size);
+    if (local_master >= 0) ioctl(local_master, TIOCSWINSZ, &size);
+}
+
+void session_send(const char *bytes, size_t length, void *user)
+{
+    (void)user;
+    if (length <= sizeof(pending) - queued) {
+        memcpy(pending + queued, bytes, length);
+        queued += length;
+    }
+}
+
+int session_read(char *data, size_t capacity)
+{
+    if (queued) {
+        ssize_t n = write(master, pending, queued);
+        if (n > 0) {
+            queued -= n;
+            memmove(pending, pending + n, queued);
+        }
+    }
+    ssize_t n = read(master, data, capacity);
+    if (n < 0 && (errno == EAGAIN || errno == EINTR)) return 0;
+    if (n <= 0 && session_is_serial()) {
+        restore_shell();
+        return 0;
+    }
+    return n > 0 ? (int)n : -1;
+}
+
+void session_close(void)
+{
+    if (session_is_serial()) {
+        session_stop_serial();
+        restore_shell();
+    }
+    if (master >= 0) close(master);
+    master = -1;
+    if (shell > 0) {
+        kill(shell, SIGHUP);
+        if (waitpid(shell, NULL, WNOHANG) == 0) {
+            kill(shell, SIGKILL);
+            while (waitpid(shell, NULL, 0) < 0 && errno == EINTR) {}
+        }
+    }
+    shell = 0;
+    queued = 0;
+}

@@ -1,134 +1,234 @@
-#include "epass_game.h"
-#include "epniccc_bg.h"
+#define _GNU_SOURCE
+
+#include "audio_out.h"
+#include "hal_display.h"
+#include "hal_input.h"
+#include "hud.h"
 #include "niccc.h"
+#include "scene.h"
+#include "scanout.h"
 
 #include <signal.h>
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
 
-static volatile sig_atomic_t running = 1;
+static volatile sig_atomic_t g_running = 1;
 
-static void handle_signal(int signo)
+enum { PAL_MS = 20, LOGO_FIELDS = 120, SIDE_W = 128, SIDE_H = 512 };
+
+static void on_signal(int signo)
 {
     (void)signo;
-    running = 0;
+    g_running = 0;
 }
 
-static uint32_t rgb565_to_argb(const unsigned char *pixel)
+static uint64_t monotonic_us(void)
 {
-    uint16_t value = (uint16_t)pixel[0] |
-                     ((uint16_t)pixel[1] << 8);
-    uint8_t r = (uint8_t)(((value >> 11) & 0x1f) << 3);
-    uint8_t g = (uint8_t)(((value >> 5) & 0x3f) << 2);
-    uint8_t b = (uint8_t)((value & 0x1f) << 3);
-    return 0xff000000u | ((uint32_t)r << 16) |
-           ((uint32_t)g << 8) | b;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
 }
 
-static void draw_background(game_framebuffer_t *fb)
+static uint16_t *load_rgb565(const char *path, size_t n)
 {
-    for(int y = 0; y < fb->height; y++) {
-        int source_y = (int)((int64_t)y * GAME_LOGICAL_HEIGHT /
-                             fb->height);
-        uint32_t *row = (uint32_t *)((uint8_t *)fb->pixels +
-                                     (size_t)y * fb->pitch);
-        for(int x = 0; x < fb->width; x++) {
-            int source_x = (int)((int64_t)x * GAME_LOGICAL_WIDTH /
-                                 fb->width);
-            size_t offset =
-                ((size_t)source_y * GAME_LOGICAL_WIDTH + source_x) * 2;
-            row[x] = rgb565_to_argb(gImage_epniccc_bg + offset);
+    FILE *fp = fopen(path, "rb");
+    uint16_t *pixels;
+    if(!fp) return NULL;
+    pixels = malloc(n * sizeof(uint16_t));
+    if(!pixels) {
+        fclose(fp);
+        return NULL;
+    }
+    if(fread(pixels, sizeof(uint16_t), n, fp) != n) {
+        free(pixels);
+        pixels = NULL;
+    }
+    fclose(fp);
+    return pixels;
+}
+
+static void unpack_rgb565(uint32_t *dst, int pitch, const uint16_t *pixels, int w, int h)
+{
+    int column[CANVAS_WIDTH];
+    for(int x = 0; x < CANVAS_WIDTH; x++) column[x] = x*w/CANVAS_WIDTH;
+    for(int y = 0; y < SCANOUT_HEIGHT; y++, dst += pitch/4) {
+        const uint16_t *row = pixels + (y*h/SCANOUT_HEIGHT)*w;
+        for(int x = 0; x < CANVAS_WIDTH; x++) {
+            unsigned c = row[column[x]];
+            dst[x] = 0xff000000u | ((c & 0xf800) << 8) | ((c & 0x07e0) << 5) | ((c & 31) << 3);
         }
     }
 }
 
-static const char *pressed_key_name(const game_platform_t *platform)
+static void audio_line(char *out, size_t n)
 {
-    if(game_key_pressed(platform, GAME_KEY_OK)) return "KEY_3";
-    if(game_key_pressed(platform, GAME_KEY_DOWN)) return "KEY_2";
-    if(game_key_pressed(platform, GAME_KEY_UP)) return "KEY_1";
-    return " ";
-}
-
-typedef struct {
-    game_platform_t platform;
-    void *initialized_buffers[2];
-    uint64_t start_ms;
-    uint64_t elapsed_ms;
-    bool timing;
-    int frame_count;
-} epniccc_app_t;
-
-static bool tick(void *userdata)
-{
-    epniccc_app_t *app = userdata;
-
-    if(!running) return false;
-    game_input_update(&app->platform);
-    if(game_key_pressed(&app->platform, GAME_KEY_BACK)) return false;
-    const char *key_name = pressed_key_name(&app->platform);
-
-    game_framebuffer_t fb;
-    if(!game_platform_acquire_frame(&app->platform, &fb)) return false;
-    if(fb.pixels != app->initialized_buffers[0] &&
-       fb.pixels != app->initialized_buffers[1]) {
-        draw_background(&fb);
-        if(!app->initialized_buffers[0])
-            app->initialized_buffers[0] = fb.pixels;
-        else
-            app->initialized_buffers[1] = fb.pixels;
+    audio_status_t status;
+    audio_out_status(&status);
+    if(status.song_length <= 0) {
+        snprintf(out, n, "AUDIO --");
+        return;
     }
-
-    game_draw_rect(&fb, 0, 108, GAME_LOGICAL_WIDTH, 62, 0xff000000);
-    game_draw_text(&fb, 10, 112, "FRAME:", 2, 0xffffffff);
-    game_draw_number(&fb, 82, 112, app->frame_count, 2, 0xffffffff);
-    game_draw_text(&fb, 154, 112, "TIME:", 2, 0xffffffff);
-    if(app->timing || app->frame_count % 100 >= 50)
-        game_draw_number(&fb, 214, 112,
-                         app->timing
-                             ? (int)(game_monotonic_ms() - app->start_ms)
-                             : (int)app->elapsed_ms,
-                         2, 0xffffffff);
-    game_draw_text(&fb, 10, 136, "PRESSED KEY:", 2, 0xffffffff);
-    game_draw_text(&fb, 154, 136, key_name, 2, 0xffffffff);
-
-    niccc_draw_frame(&fb, app->frame_count);
-    if(!game_platform_present(&app->platform)) return false;
-
-    app->frame_count++;
-    if(app->frame_count >= 1800) {
-        app->frame_count = 0;
-        if(app->timing) {
-            app->elapsed_ms = game_monotonic_ms() - app->start_ms;
-            app->timing = false;
-        }
+    if(!status.playing) {
+        snprintf(out, n, "AUDIO OFF");
+        return;
     }
-    return true;
+    snprintf(out, n, "A %02d/%02d:%02d", status.order + 1, status.song_length,
+             status.row);
 }
 
 int main(void)
 {
-    static epniccc_app_t app = {.timing = true};
+    hal_display_t display;
+    hal_buffer_t ui[3];
+    hal_input_t input;
+    uint16_t *logo = NULL, *sides = NULL;
     struct sigaction action = {0};
+    int screen_w = 0, screen_h = 0;
+    int ui_i = 0;
+    static scene_t scene;
+    bool show_hud = getenv("EPNICCC_HUD") != NULL;
+    bool input_ok = false;
     int result = 1;
+    uint64_t wall0 = 0;
+    FILE *profile = NULL;
 
-    action.sa_handler = handle_signal;
+    action.sa_handler = on_signal;
     sigemptyset(&action.sa_mask);
     sigaction(SIGINT, &action, NULL);
     sigaction(SIGTERM, &action, NULL);
 
-    if(!niccc_init("scene1.bin")) return 1;
-    /* niccc writes 32-bit pixels straight into the framebuffer. */
-    if(!game_platform_init_ex(&app.platform, GAME_PIXEL_FORMAT_ARGB8888))
-        goto cleanup_scene;
-    app.start_ms = game_monotonic_ms();
+    memset(&display, 0, sizeof(display));
+    memset(ui, 0, sizeof(ui));
+    memset(&input, 0, sizeof(input));
 
-    game_run(&app.platform, tick, &app);
+    if(!scene_open(&scene, "scene1.bin")) {
+        fprintf(stderr, "epniccc: scene1.bin\n");
+        return 1;
+    }
+    unsigned opening_start = scene_display_tick(TITLE_FIELDS);
+    unsigned logo_start = opening_start + scene.duration[SCENE_OPENING];
+    unsigned fly_start = logo_start + scene_display_tick(LOGO_FIELDS);
+    unsigned finish = fly_start + scene.duration[SCENE_FLIGHT];
+    if(hal_display_init(&display) < 0) goto cleanup_scene;
+    if(hal_display_display_size(&display, &screen_w, &screen_h) < 0 ||
+       screen_w <= 0 || screen_h <= 0)
+        goto cleanup_display;
+    if(hal_display_init_layer(&display, HAL_DISPLAY_LAYER_UI, screen_w, screen_h,
+                              HAL_DISPLAY_LAYER_MODE_ARGB8888) < 0)
+        goto cleanup_display;
+    for(int i=0;i<(show_hud?3:2);i++)
+        if(hal_display_allocate_buffer(&display, HAL_DISPLAY_LAYER_UI, &ui[i])<0)
+            goto cleanup_display;
+    if(!scanout_open(&display, screen_w, screen_h)) goto cleanup_display;
+
+    logo = load_rgb565("logo.rgb565", LOGO_WIDTH * LOGO_HEIGHT);
+    sides = load_rgb565("sides.rgb565", 2 * SIDE_W * SIDE_H);
+    if(!logo || !sides) goto playback_error;
+    int center = screen_h * NICCC_WIDTH / CANVAS_WIDTH;
+    int margin = (screen_h-center)/2;
+    for(int i=0;i<(show_hud?3:2);i++) {
+        uint32_t *overlay = (uint32_t *)ui[i].vaddr;
+        int pitch = ui[i].pitch;
+        hud_clear(overlay,screen_w,screen_h,pitch,0);
+        if(i) {
+            int left = margin+center;
+            hud_blit_logo(overlay,screen_w,margin,pitch,sides+SIDE_W*SIDE_H,SIDE_W,SIDE_H);
+            hud_blit_logo(overlay+left*(pitch/4),screen_w,screen_h-left,pitch,sides,SIDE_W,SIDE_H);
+        }
+    }
+
+    /* 模组自己循环。打不开声卡也继续放画面。 */
+    audio_out_start("checknobankh.mod");
+    input_ok = hal_input_init(&input) > 0;
+
+    const char *profile_path = getenv("EPNICCC_PROFILE");
+    if(profile_path) profile = fopen(profile_path, "wb");
+    wall0 = monotonic_us();
+    uint64_t first_vblank = 0, stamp = 0, loop_tick = 0;
+    bool synced = drmCrtcGetSequence(display.fd, display.crtc_id, &first_vblank, &stamp) == 0;
+    while(g_running) {
+        hal_input_event_t ev;
+        uint64_t vblank;
+        uint64_t now = monotonic_us();
+        uint64_t tick = (now-wall0)*47/(40000*PAL_MS);
+        if(synced && !drmCrtcGetSequence(display.fd, display.crtc_id, &vblank, &stamp))
+            tick = vblank-first_vblank;
+        unsigned field = tick >= loop_tick ? (unsigned)(tick-loop_tick) : 0;
+        if(field >= finish) {
+            if(profile) {
+                fclose(profile);
+                profile = NULL;
+            }
+            loop_tick = tick;
+            field = 0;
+        }
+        bool framed = field >= fly_start;
+        hal_buffer_t *back = &ui[framed ? 1+(show_hud?ui_i:0) : 0];
+        uint32_t *overlay = (uint32_t *)back->vaddr;
+        char line[32];
+        int pitch;
+        uint32_t *src = scanout_source(&pitch);
+
+        if(input_ok) {
+            while(hal_input_next_event(&input, &ev)) {
+                if(ev.key == HAL_KEY_CANCEL && ev.pressed && !ev.repeat) {
+                    g_running = 0;
+                    break;
+                }
+            }
+        }
+        if(!g_running) break;
+
+        if(field < opening_start) {
+            hud_particle_title(src, pitch, scene_pal_field(field));
+        } else if(field < logo_start) {
+            if(!scene_select(&scene, SCENE_OPENING) ||
+               reel_advance(&scene.reel, field-opening_start) != 1)
+                goto playback_error;
+            unpack_rgb565(src, pitch, scene.reel.pixels, REEL_WIDTH, REEL_HEIGHT);
+        } else if(field < fly_start) {
+            if(!scene_select(&scene, SCENE_FLIGHT)) goto playback_error;
+            unpack_rgb565(src, pitch, logo, LOGO_WIDTH, LOGO_HEIGHT);
+        } else {
+            src += (CANVAS_WIDTH-NICCC_WIDTH)/2;
+            unsigned pos = field-fly_start;
+            if(!scene_select(&scene, SCENE_FLIGHT) || !scene_flight(&scene, pos, src, pitch))
+                goto playback_error;
+        }
+        if(show_hud && framed) {
+            audio_line(line, sizeof(line));
+            hud_draw(overlay, screen_w, screen_h, back->pitch, field-fly_start,
+                     scene_pal_field(field-fly_start)*PAL_MS, true, line);
+        }
+        scanout_rect_t screen = {0, 0, screen_w, screen_h};
+        uint32_t render_us = profile && framed ? (uint32_t)(monotonic_us()-now) : 0;
+        if(!scanout_present(&screen, back->fb_id)) goto playback_error;
+        if(profile && framed) {
+            uint32_t record[] = {field-fly_start, render_us, (uint32_t)(monotonic_us()-wall0)};
+            fwrite(record,sizeof(record),1,profile);
+        }
+        ui_i ^= 1;
+    }
 
     result = 0;
-    game_platform_destroy(&app.platform);
+    goto stop;
+playback_error:
+    fprintf(stderr, "epniccc: playback failed\n");
+stop:
+    if(profile) fclose(profile);
+    audio_out_stop();
+    if(input_ok) hal_input_destroy(&input);
+    scanout_close();
+cleanup_display:
+    hal_display_disable_layer_sync(&display, HAL_DISPLAY_LAYER_UI);
+    for(int i=0;i<3;i++)
+        if(ui[i].vaddr) hal_display_free_buffer(&display, HAL_DISPLAY_LAYER_UI, &ui[i]);
+    hal_display_destroy(&display);
 cleanup_scene:
-    niccc_destroy();
+    free(logo);
+    free(sides);
+    scene_close(&scene);
     return result;
 }

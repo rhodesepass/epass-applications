@@ -3,7 +3,7 @@
   "app_ver": 1,
   "name": "EP-NICCC",
   "uuid": "e463a47d-f339-4757-a09b-edc1fb6cf6f3",
-  "description": "Atari ST STNICCC 2000 动画演示。",
+  "description": "Oxygene 的 STNICCC 2000 粒子开场与多边形演出，穿过 ePASS 的 A 进入隧道。配 Checknobankh。",
   "icon": "icon.png",
   "executable": {
     "file": "epniccc"

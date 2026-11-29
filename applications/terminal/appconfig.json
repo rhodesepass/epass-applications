@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "app_ver": 1,
+  "name": "终端",
+  "uuid": "156364a1-611e-4169-9428-f202d8942d0c",
+  "description": "使用触摸条输入命令，调整终端字号和查看输出。",
+  "icon": "icon.png",
+  "executable": {"file": "terminal"},
+  "type": "fg",
+  "extensions": [".sh"],
+  "screens": ["360x640", "720x1280"]
+}
