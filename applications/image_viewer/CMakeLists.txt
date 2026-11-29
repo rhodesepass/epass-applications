@@ -24,7 +24,7 @@ target_compile_options(${APPLICATION_NAME} PRIVATE
 
 target_link_libraries(${APPLICATION_NAME} PRIVATE
     hal_display
-    hal_input
+    media_ui
     lvgl
     epass_fonts
     PNG::PNG

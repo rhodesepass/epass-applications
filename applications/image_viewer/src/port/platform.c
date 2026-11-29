@@ -50,27 +50,11 @@ bool iv_platform_init(iv_platform_t *platform)
     lv_display_set_buffers(platform->display, platform->buffers[0].vaddr,
                            platform->buffers[1].vaddr, bytes,
                            LV_DISPLAY_RENDER_MODE_DIRECT);
-    if(hal_input_init(&platform->input) <= 0) goto fail;
+    if(hal_input_init_slider(&platform->input) <= 0) goto fail;
     return true;
 fail:
     iv_platform_destroy(platform);
     return false;
-}
-
-iv_key_t iv_platform_read_key(iv_platform_t *platform)
-{
-    hal_input_event_t ev;
-    while(hal_input_next_event(&platform->input, &ev)) {
-        if(!ev.pressed) continue;
-        switch(ev.key) {
-        case HAL_KEY_1: return IV_KEY_PREV;
-        case HAL_KEY_2: return IV_KEY_NEXT;
-        case HAL_KEY_3: return IV_KEY_ENTER;
-        case HAL_KEY_4: return IV_KEY_BACK;
-        default: break;
-        }
-    }
-    return IV_KEY_NONE;
 }
 
 void iv_platform_destroy(iv_platform_t *platform)

@@ -3,14 +3,8 @@ set(APPLICATION_NAME video_player)
 add_executable(${APPLICATION_NAME}
     src/main.c
     src/utils/misc.c
-    src/vdec/bitreader.c
-    src/vdec/nalu.c
-    src/vdec/mp4_demux.c
-    src/vdec/h264_parser.c
-    src/vdec/h264_dpb.c
-    src/vdec/vdec_v4l2.c
-    src/vdec/rotate_v4l2.c
     src/player/mediaplayer.c
+    src/player/media_compat.c
     src/port/platform.c
     src/ui/ui.c
 )
@@ -26,11 +20,16 @@ target_compile_options(${APPLICATION_NAME} PRIVATE
     ${LIBDRM_CFLAGS_OTHER}
 )
 
+target_compile_definitions(${APPLICATION_NAME} PRIVATE
+    EPASS_PLATFORM_F1C=${EPASS_PLATFORM_F1C}
+)
+
 target_link_libraries(${APPLICATION_NAME} PRIVATE
     hal_display
-    hal_input
+    media_ui
     lvgl
     epass_fonts
+    srgnvdec::srgnvdec
     ${LIBDRM_LIBRARIES}
     pthread
     m
@@ -42,3 +41,19 @@ install(TARGETS ${APPLICATION_NAME}
 install(FILES appconfig.json icon.png
     DESTINATION ${APPLICATION_NAME}
     COMPONENT applications)
+
+if(BUILD_TESTING)
+  add_executable(video_player_media_test
+    tests/test_media_compat.c
+    src/player/media_compat.c
+  )
+  target_compile_features(video_player_media_test PRIVATE c_std_11)
+  target_compile_options(video_player_media_test PRIVATE -Wall -Wextra -Wpedantic)
+  target_include_directories(video_player_media_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  get_target_property(_vp_srgnvdec_defs srgnvdec::srgnvdec INTERFACE_COMPILE_DEFINITIONS)
+  if(_vp_srgnvdec_defs)
+    target_compile_definitions(video_player_media_test PRIVATE ${_vp_srgnvdec_defs})
+  endif()
+  add_test(NAME video_player_media COMMAND video_player_media_test)
+endif()

@@ -1,13 +1,11 @@
 #include "ui.h"
+#include "media_ui.h"
+#include "hal_run.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-
-#ifndef FONT_REGISTRY_DIR
-#define FONT_REGISTRY_DIR "/usr/share/fonts/epass"
-#endif
 
 #define UI_MAX_LIST_ITEMS EBOOK_MAX_BOOKMARKS
 
@@ -17,13 +15,13 @@ typedef enum {
     VIEW_JUMP,
     VIEW_BOOKMARK_GOTO,
     VIEW_BOOKMARK_DELETE,
-    VIEW_THEME,
     VIEW_BRIGHTNESS,
     VIEW_FONT,
     VIEW_EXIT_CONFIRM
 } view_t;
 
 struct ebook_ui {
+    media_ui_t media;
     ebook_platform_t *platform;
     ebook_document_t *document;
     ebook_state_t *state;
@@ -46,6 +44,7 @@ struct ebook_ui {
 
     lv_font_t *font;    /* 正文字体，跟随“字号”设置 */
     lv_font_t *ui_font; /* 界面字体，固定大小，不随正文字号变化 */
+    lv_font_t *preview_font;
     int line_space;
     view_t view;
     int menu_index;
@@ -56,12 +55,9 @@ struct ebook_ui {
 
 static const char *menu_items[] = {
     "跳页", "添加书签", "浏览/跳转书签", "删除书签",
-    "主题", "亮度", "字号", "返回阅读"
+    "亮度", "字号", "返回阅读"
 };
 #define MENU_ITEM_COUNT ((int)(sizeof(menu_items) / sizeof(menu_items[0])))
-
-static const int font_sizes[] = {18, 20, 22, 26};
-#define FONT_SIZE_COUNT ((int)(sizeof(font_sizes) / sizeof(font_sizes[0])))
 
 static int scaled(const ebook_ui_t *ui, int base)
 {
@@ -69,44 +65,14 @@ static int scaled(const ebook_ui_t *ui, int base)
     return value > 0 ? value : 1;
 }
 
-static const char *theme_name(ebook_theme_t theme)
-{
-    static const char *names[] = {"白昼", "夜间", "护眼"};
-    return names[theme];
-}
-
-static void theme_colors(const ebook_ui_t *ui, lv_color_t *bg, lv_color_t *fg,
-                         lv_color_t *bar)
-{
-    if(ui->state->theme == EBOOK_THEME_NIGHT) {
-        *bg = lv_color_hex(0x101010);
-        *fg = lv_color_hex(0xD0D0D0);
-        *bar = lv_color_hex(0x202020);
-    } else if(ui->state->theme == EBOOK_THEME_EYE) {
-        *bg = lv_color_hex(0xC7D9B0);
-        *fg = lv_color_hex(0x23351F);
-        *bar = lv_color_hex(0xAFC49A);
-    } else {
-        *bg = lv_color_hex(0xF8F4E8);
-        *fg = lv_color_hex(0x202020);
-        *bar = lv_color_hex(0xE5DFCE);
-    }
-}
-
 static void apply_theme(ebook_ui_t *ui)
 {
-    lv_color_t bg, fg, bar;
-    theme_colors(ui, &bg, &fg, &bar);
-    lv_obj_set_style_bg_color(lv_screen_active(), bg, 0);
-    lv_obj_set_style_bg_opa(lv_screen_active(), LV_OPA_COVER, 0);
-    lv_obj_set_style_text_color(ui->body, fg, 0);
-    lv_obj_set_style_text_color(ui->status, fg, 0);
-    lv_obj_set_style_bg_color(ui->status, bar, 0);
+    lv_obj_set_style_text_color(ui->body, ui->media.text, 0);
+    lv_obj_set_style_text_color(ui->status, ui->media.text, 0);
+    lv_obj_set_style_bg_color(ui->status, ui->media.surface, 0);
     lv_obj_set_style_bg_opa(ui->status, LV_OPA_COVER, 0);
-    /* 列表项样式跟随主题，选中项固定用高亮蓝 */
-    lv_style_set_bg_color(&ui->style_item, bar);
-    lv_style_set_text_color(&ui->style_item, fg);
-    lv_obj_report_style_change(&ui->style_item);
+    lv_style_set_bg_color(&ui->style_item, ui->media.surface);
+    lv_style_set_text_color(&ui->style_item, ui->media.text);
 }
 
 static void close_msgbox(ebook_ui_t *ui)
@@ -121,6 +87,11 @@ static void clear_body(ebook_ui_t *ui)
 {
     close_msgbox(ui);
     lv_obj_clean(ui->body);
+    if(ui->preview_font) {
+        lv_freetype_font_delete(ui->preview_font);
+        ui->preview_font = NULL;
+    }
+    lv_obj_set_layout(ui->body, LV_LAYOUT_NONE);
     ui->page_label = NULL;
     ui->list = NULL;
     ui->list_count = 0;
@@ -133,7 +104,8 @@ static void clear_body(ebook_ui_t *ui)
 static lv_obj_t *make_list(ebook_ui_t *ui)
 {
     lv_obj_t *list = lv_list_create(ui->body);
-    lv_obj_set_size(list, lv_pct(100), lv_pct(100));
+    lv_obj_set_size(list, scaled(ui, 190), scaled(ui, 240));
+    lv_obj_align(list, LV_ALIGN_TOP_RIGHT, 0, scaled(ui, 112 - 18));
     lv_obj_set_style_bg_opa(list, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(list, 0, 0);
     lv_obj_set_style_pad_all(list, 0, 0);
@@ -146,6 +118,7 @@ static lv_obj_t *add_list_item(ebook_ui_t *ui, const char *text)
     lv_obj_t *button;
     if(ui->list_count >= UI_MAX_LIST_ITEMS) return NULL;
     button = lv_list_add_button(ui->list, NULL, text);
+    lv_obj_set_height(button, scaled(ui, 47));
     lv_obj_add_style(button, &ui->style_item, 0);
     lv_obj_add_style(button, &ui->style_item_focused, LV_STATE_FOCUS_KEY);
     ui->list_buttons[ui->list_count++] = button;
@@ -179,32 +152,46 @@ static lv_obj_t *make_setting_panel(ebook_ui_t *ui, const char *title)
     return heading;
 }
 
-static lv_font_t *load_font(int font_px)
-{
-    char path[512];
-    snprintf(path, sizeof(path), "%s/SourceHanSansSC-Regular.otf", FONT_REGISTRY_DIR);
-    if(access(path, R_OK) != 0)
-        snprintf(path, sizeof(path), "/usr/share/fonts/epass/SourceHanSansSC-Regular.otf");
-    return lv_freetype_font_create(path, LV_FREETYPE_FONT_RENDER_MODE_BITMAP,
-                                   (uint32_t)font_px, LV_FREETYPE_FONT_STYLE_NORMAL);
-}
-
 /* 只重建正文字体并重新分页；界面字体固定不动 */
-static bool rebuild_font(ebook_ui_t *ui, size_t old_offset)
+static bool rebuild_font(ebook_ui_t *ui, int size)
 {
-    int font_px = scaled(ui, ui->state->font_px);
-    int margin = scaled(ui, 12);
+    int font_px = scaled(ui, size);
+    int margin = scaled(ui, 18);
     int status_h = scaled(ui, 34);
     int body_w = ui->platform->width - margin * 2;
     int body_h = ui->platform->height - status_h - margin * 2;
     int line_h = font_px + scaled(ui, 7);
-    lv_font_t *font = load_font(font_px);
+    /* 提交时沿用预览字体；清理字号页后它只由分页流程持有。 */
+    lv_font_t *font = ui->preview_font;
+    ui->preview_font = NULL;
+    make_setting_panel(ui, ui->font ? "正在重新分页…" : "正在分页…");
+    lv_label_set_text(ui->status, ui->document->title);
+    lv_refr_now(ui->platform->display);
+    hal_idle(16);
+    if(!font) font = media_font(font_px);
     if(!font) return false;
+    ebook_document_t *doc = ui->document;
+    /* 新索引完整后再替换，内存不足时仍能按原字号继续阅读。 */
+    ebook_document_t layout = {.text = doc->text, .length = doc->length};
+    if(!ebook_paginate(&layout, font, body_w, body_h, line_h)) {
+        free(layout.pages);
+        free(layout.line_breaks);
+        lv_freetype_font_delete(font);
+        return false;
+    }
+    free(doc->pages);
+    free(doc->line_breaks);
+    doc->pages = layout.pages;
+    doc->page_count = layout.page_count;
+    doc->page_capacity = layout.page_capacity;
+    doc->line_breaks = layout.line_breaks;
+    doc->line_break_count = layout.line_break_count;
+    doc->line_break_capacity = layout.line_break_capacity;
+    doc->current_page = ebook_page_for_offset(doc, ui->state->position);
     if(ui->font) lv_freetype_font_delete(ui->font);
     ui->font = font;
     ui->line_space = line_h > font->line_height ? line_h - font->line_height : 0;
-    if(!ebook_paginate(ui->document, font, body_w, body_h, line_h)) return false;
-    ui->document->current_page = ebook_page_for_offset(ui->document, old_offset);
+    ui->state->font_px = size;
     return true;
 }
 
@@ -238,12 +225,9 @@ static void render_menu(ebook_ui_t *ui)
     for(i = 0; i < MENU_ITEM_COUNT; ++i) {
         char text[128];
         if(i == 4)
-            snprintf(text, sizeof(text), "%s：%s", menu_items[i],
-                     theme_name(ui->state->theme));
-        else if(i == 5)
             snprintf(text, sizeof(text), "%s：%d", menu_items[i],
                      ui->state->brightness);
-        else if(i == 6)
+        else if(i == 5)
             snprintf(text, sizeof(text), "%s：%d", menu_items[i],
                      ui->state->font_px);
         else
@@ -251,7 +235,7 @@ static void render_menu(ebook_ui_t *ui)
         add_list_item(ui, text);
     }
     select_list_item(ui, ui->menu_index);
-    lv_label_set_text(ui->status, "KEY1/2 选择  KEY3 确认  KEY4 返回");
+    lv_label_set_text(ui->status, "上下滑 选择  轻触 确认  长按 返回");
     ui->view = VIEW_MENU;
 }
 
@@ -274,7 +258,7 @@ static void render_jump(ebook_ui_t *ui)
                         (int32_t)(ui->document->page_count > 0
                                       ? ui->document->page_count - 1 : 0));
     update_jump(ui);
-    lv_label_set_text(ui->status, "KEY1/2 调整  KEY3 跳转  KEY4 返回菜单");
+    lv_label_set_text(ui->status, "上下滑 调整  轻触 跳转  长按 返回菜单");
     ui->view = VIEW_JUMP;
 }
 
@@ -282,7 +266,7 @@ static void render_bookmarks(ebook_ui_t *ui, bool deleting)
 {
     clear_body(ui);
     lv_label_set_text(ui->status,
-                      deleting ? "KEY3 删除  KEY4 返回" : "KEY3 跳转  KEY4 返回");
+                      deleting ? "轻触 删除  长按 返回" : "轻触 跳转  长按 返回");
     ui->view = deleting ? VIEW_BOOKMARK_DELETE : VIEW_BOOKMARK_GOTO;
     if(ui->state->bookmark_count == 0) {
         lv_obj_t *label = lv_label_create(ui->body);
@@ -302,17 +286,6 @@ static void render_bookmarks(ebook_ui_t *ui, bool deleting)
     select_list_item(ui, ui->selection);
 }
 
-static void render_theme(ebook_ui_t *ui)
-{
-    make_setting_panel(ui, "阅读主题");
-    ui->roller = lv_roller_create(ui->body);
-    lv_roller_set_options(ui->roller, "白昼\n夜间\n护眼", LV_ROLLER_MODE_NORMAL);
-    lv_roller_set_visible_row_count(ui->roller, 3);
-    lv_roller_set_selected(ui->roller, (uint32_t)ui->state->theme, LV_ANIM_OFF);
-    lv_label_set_text(ui->status, "KEY1/2 切换  KEY3/4 返回菜单");
-    ui->view = VIEW_THEME;
-}
-
 static void update_brightness(ebook_ui_t *ui)
 {
     lv_slider_set_value(ui->slider, ui->state->brightness, LV_ANIM_OFF);
@@ -327,26 +300,37 @@ static void render_brightness(ebook_ui_t *ui)
     lv_obj_set_size(ui->slider, lv_pct(85), scaled(ui, 14));
     lv_slider_set_range(ui->slider, 1, 9);
     update_brightness(ui);
-    lv_label_set_text(ui->status, "KEY1/2 调整  KEY3/4 返回菜单");
+    lv_label_set_text(ui->status, "上下滑 调整  轻触或长按 返回菜单");
     ui->view = VIEW_BRIGHTNESS;
-}
-
-static int font_size_index(const ebook_ui_t *ui)
-{
-    int index = 0;
-    while(index < FONT_SIZE_COUNT && font_sizes[index] != ui->state->font_px)
-        index++;
-    return index < FONT_SIZE_COUNT ? index : 0;
 }
 
 static void render_font(ebook_ui_t *ui)
 {
+    char options[(EBOOK_FONT_MAX - EBOOK_FONT_MIN + 1) * sizeof("32\n")];
+    size_t used = 0;
+    for(int size = EBOOK_FONT_MIN; size <= EBOOK_FONT_MAX; ++size)
+        used += snprintf(options + used, sizeof(options) - used, "%s%d",
+                         size == EBOOK_FONT_MIN ? "" : "\n", size);
     make_setting_panel(ui, "正文字号");
     ui->roller = lv_roller_create(ui->body);
-    lv_roller_set_options(ui->roller, "18\n20\n22\n26", LV_ROLLER_MODE_NORMAL);
+    lv_roller_set_options(ui->roller, options, LV_ROLLER_MODE_NORMAL);
     lv_roller_set_visible_row_count(ui->roller, 3);
-    lv_roller_set_selected(ui->roller, (uint32_t)font_size_index(ui), LV_ANIM_OFF);
-    lv_label_set_text(ui->status, "KEY1/2 切换  KEY3/4 返回菜单");
+    lv_roller_set_selected(ui->roller, ui->state->font_px - EBOOK_FONT_MIN, LV_ANIM_OFF);
+    char excerpt[EBOOK_SUMMARY_LEN];
+    ebook_make_summary(ui->document, ui->document->pages[ui->document->current_page], excerpt);
+    const char *sample = excerpt + strspn(excerpt, " ");
+    lv_obj_t *slot = lv_obj_create(ui->body);
+    lv_obj_remove_style_all(slot);
+    lv_obj_remove_flag(slot, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(slot, lv_pct(100), scaled(ui, EBOOK_FONT_MAX * 2));
+    ui->value_label = lv_label_create(slot);
+    lv_obj_set_width(ui->value_label, lv_pct(100));
+    lv_obj_set_height(ui->value_label, ui->font->line_height);
+    lv_obj_set_style_text_font(ui->value_label, ui->font, 0);
+    lv_label_set_long_mode(ui->value_label, LV_LABEL_LONG_DOT);
+    lv_label_set_text(ui->value_label, *sample ? sample : "正文预览");
+    lv_obj_center(ui->value_label);
+    lv_label_set_text(ui->status, "上下滑选择　轻触或长按应用");
     ui->view = VIEW_FONT;
 }
 
@@ -363,14 +347,14 @@ static void render_exit_confirm(ebook_ui_t *ui)
     lv_obj_set_width(box, ui->platform->width - scaled(ui, 40));
     lv_msgbox_add_title(box, "确认退出");
     lv_msgbox_add_text(box, "确定退出阅读？当前进度会自动保存。");
-    lv_msgbox_add_footer_button(box, "退出 (KEY3)");
-    lv_msgbox_add_footer_button(box, "返回 (KEY4)");
+    lv_msgbox_add_footer_button(box, "轻触退出");
+    lv_msgbox_add_footer_button(box, "长按返回");
     /* LVGL 默认 header/footer 高度为 DPI/3（约 43px），自定义大字号会裁切文字 */
     header = lv_msgbox_get_header(box);
     footer = lv_msgbox_get_footer(box);
     if(header != NULL) lv_obj_set_height(header, row_h);
     if(footer != NULL) lv_obj_set_height(footer, row_h);
-    lv_label_set_text(ui->status, "KEY3 确认退出  KEY4 返回阅读");
+    lv_label_set_text(ui->status, "轻触 确认退出  长按 返回阅读");
     ui->view = VIEW_EXIT_CONFIRM;
 }
 
@@ -395,9 +379,8 @@ static void activate_menu(ebook_ui_t *ui)
         ui->selection = 0;
         render_bookmarks(ui, true);
         break;
-    case 4: render_theme(ui); break;
-    case 5: render_brightness(ui); break;
-    case 6: render_font(ui); break;
+    case 4: render_brightness(ui); break;
+    case 5: render_font(ui); break;
     default: render_reader(ui); break;
     }
 }
@@ -411,7 +394,8 @@ ebook_ui_t *ebook_ui_create(ebook_platform_t *platform, ebook_document_t *docume
     ui->platform = platform;
     ui->document = document;
     ui->state = state;
-    margin = scaled(ui, 12);
+    media_ui_init(&ui->media, platform->width);
+    margin = scaled(ui, 18);
     status_h = scaled(ui, 34);
 
     lv_style_init(&ui->style_item);
@@ -419,8 +403,8 @@ ebook_ui_t *ebook_ui_create(ebook_platform_t *platform, ebook_document_t *docume
     lv_style_set_radius(&ui->style_item, scaled(ui, 6));
     lv_style_set_pad_ver(&ui->style_item, scaled(ui, 8));
     lv_style_init(&ui->style_item_focused);
-    lv_style_set_bg_color(&ui->style_item_focused, lv_color_hex(0x2F6FED));
-    lv_style_set_text_color(&ui->style_item_focused, lv_color_hex(0xFFFFFF));
+    lv_style_set_bg_color(&ui->style_item_focused, ui->media.accent);
+    lv_style_set_text_color(&ui->style_item_focused, ui->media.on_accent);
 
     ui->status = lv_label_create(lv_screen_active());
     lv_obj_set_size(ui->status, platform->width, status_h);
@@ -436,78 +420,80 @@ ebook_ui_t *ebook_ui_create(ebook_platform_t *platform, ebook_document_t *docume
     lv_obj_set_style_border_width(ui->body, 0, 0);
     lv_obj_set_style_pad_all(ui->body, 0, 0);
 
-    ui->ui_font = load_font(scaled(ui, 20));
+    ui->ui_font = media_font(scaled(ui, 15));
     if(ui->ui_font) {
         lv_obj_set_style_text_font(lv_screen_active(), ui->ui_font, 0);
         lv_obj_set_style_text_font(lv_layer_top(), ui->ui_font, 0);
-    }
-    if(ui->ui_font && rebuild_font(ui, state->position)) {
         apply_theme(ui);
+    }
+    if(ui->ui_font && rebuild_font(ui, state->font_px)) {
         ebook_platform_set_brightness(state->brightness);
         render_reader(ui);
     } else {
+        clear_body(ui);
         lv_obj_t *label = lv_label_create(ui->body);
-        lv_label_set_text(label, "无法加载中文字体 SourceHanSansSC-Regular.otf");
+        lv_label_set_text(label, "无法加载字体或完成分页");
         ui->should_exit = true;
     }
     return ui;
 }
 
-void ebook_ui_handle_key(ebook_ui_t *ui, ebook_key_t key)
+void ebook_ui_tick(ebook_ui_t *ui)
 {
-    if(key == EBOOK_KEY_NONE) return;
+    media_action_t action = media_input(&ui->media, &ui->platform->input);
+    if(action == MEDIA_IDLE) return;
     if(ui->view == VIEW_READER) {
-        if(key == EBOOK_KEY_PREV && ui->document->current_page > 0)
+        if(action == MEDIA_UP && ui->document->current_page > 0)
             ui->document->current_page--;
-        else if(key == EBOOK_KEY_NEXT &&
+        else if(action == MEDIA_DOWN &&
                 ui->document->current_page + 1 < ui->document->page_count)
             ui->document->current_page++;
-        else if(key == EBOOK_KEY_ENTER) {
+        else if(action == MEDIA_TAP) {
             ui->menu_index = 0;
             render_menu(ui);
             return;
-        } else if(key == EBOOK_KEY_BACK) {
+        } else if(action == MEDIA_HOLD) {
             render_exit_confirm(ui);
             return;
         }
         render_reader(ui);
     } else if(ui->view == VIEW_MENU) {
-        if(key == EBOOK_KEY_PREV) {
+        if(action == MEDIA_UP) {
             ui->menu_index = (ui->menu_index + MENU_ITEM_COUNT - 1) % MENU_ITEM_COUNT;
             select_list_item(ui, ui->menu_index);
-        } else if(key == EBOOK_KEY_NEXT) {
+        } else if(action == MEDIA_DOWN) {
             ui->menu_index = (ui->menu_index + 1) % MENU_ITEM_COUNT;
             select_list_item(ui, ui->menu_index);
-        } else if(key == EBOOK_KEY_ENTER) {
+        } else if(action == MEDIA_TAP) {
             activate_menu(ui);
-        } else if(key == EBOOK_KEY_BACK) {
+        } else if(action == MEDIA_HOLD) {
             render_reader(ui);
         }
     } else if(ui->view == VIEW_JUMP) {
-        if(key == EBOOK_KEY_PREV) {
+        if(action == MEDIA_UP) {
             ui->jump_page = ui->jump_page > 0 ? ui->jump_page - 1 : 0;
             update_jump(ui);
-        } else if(key == EBOOK_KEY_NEXT) {
+        } else if(action == MEDIA_DOWN) {
             ui->jump_page++;
             if(ui->jump_page >= ui->document->page_count)
                 ui->jump_page = ui->document->page_count - 1;
             update_jump(ui);
-        } else if(key == EBOOK_KEY_ENTER) {
+        } else if(action == MEDIA_TAP) {
             ui->document->current_page = ui->jump_page;
             render_reader(ui);
-        } else if(key == EBOOK_KEY_BACK) {
+        } else if(action == MEDIA_HOLD) {
             render_menu(ui);
         }
     } else if(ui->view == VIEW_BOOKMARK_GOTO || ui->view == VIEW_BOOKMARK_DELETE) {
         bool deleting = ui->view == VIEW_BOOKMARK_DELETE;
         int count = ui->state->bookmark_count;
-        if(count > 0 && key == EBOOK_KEY_PREV) {
+        if(count > 0 && action == MEDIA_UP) {
             ui->selection = (ui->selection + count - 1) % count;
             select_list_item(ui, ui->selection);
-        } else if(count > 0 && key == EBOOK_KEY_NEXT) {
+        } else if(count > 0 && action == MEDIA_DOWN) {
             ui->selection = (ui->selection + 1) % count;
             select_list_item(ui, ui->selection);
-        } else if(count > 0 && key == EBOOK_KEY_ENTER) {
+        } else if(count > 0 && action == MEDIA_TAP) {
             if(!deleting) {
                 ui->document->current_page = ebook_page_for_offset(
                     ui->document, ui->state->bookmarks[ui->selection].offset);
@@ -520,30 +506,15 @@ void ebook_ui_handle_key(ebook_ui_t *ui, ebook_key_t key)
             if(ui->selection < 0) ui->selection = 0;
             ebook_state_save(ui->document, ui->state);
             render_bookmarks(ui, true);
-        } else if(key == EBOOK_KEY_BACK) {
+        } else if(action == MEDIA_HOLD) {
             render_menu(ui);
         }
-    } else if(ui->view == VIEW_THEME) {
-        if(key == EBOOK_KEY_PREV)
-            ui->state->theme = (ebook_theme_t)((ui->state->theme + 2) % 3);
-        else if(key == EBOOK_KEY_NEXT)
-            ui->state->theme = (ebook_theme_t)((ui->state->theme + 1) % 3);
-        else if(key == EBOOK_KEY_ENTER || key == EBOOK_KEY_BACK) {
-            ebook_state_save(ui->document, ui->state);
-            render_menu(ui);
-            return;
-        } else {
-            return;
-        }
-        lv_roller_set_selected(ui->roller, (uint32_t)ui->state->theme, LV_ANIM_OFF);
-        apply_theme(ui);
-        ebook_state_save(ui->document, ui->state);
     } else if(ui->view == VIEW_BRIGHTNESS) {
-        if(key == EBOOK_KEY_PREV && ui->state->brightness > 1)
+        if(action == MEDIA_DOWN && ui->state->brightness > 1)
             ui->state->brightness--;
-        else if(key == EBOOK_KEY_NEXT && ui->state->brightness < 9)
+        else if(action == MEDIA_UP && ui->state->brightness < 9)
             ui->state->brightness++;
-        else if(key == EBOOK_KEY_ENTER || key == EBOOK_KEY_BACK) {
+        else if(action == MEDIA_TAP || action == MEDIA_HOLD) {
             ebook_state_save(ui->document, ui->state);
             render_menu(ui);
             return;
@@ -554,29 +525,37 @@ void ebook_ui_handle_key(ebook_ui_t *ui, ebook_key_t key)
         ebook_state_save(ui->document, ui->state);
         update_brightness(ui);
     } else if(ui->view == VIEW_FONT) {
-        int index = font_size_index(ui);
-        if(key == EBOOK_KEY_PREV)
-            index = (index + FONT_SIZE_COUNT - 1) % FONT_SIZE_COUNT;
-        else if(key == EBOOK_KEY_NEXT)
-            index = (index + 1) % FONT_SIZE_COUNT;
-        else if(key == EBOOK_KEY_ENTER || key == EBOOK_KEY_BACK) {
-            ebook_state_save(ui->document, ui->state);
+        int size = EBOOK_FONT_MIN + lv_roller_get_selected(ui->roller);
+        if(action == MEDIA_TAP || action == MEDIA_HOLD) {
+            if(size != ui->state->font_px) {
+                if(!rebuild_font(ui, size)) {
+                    render_menu(ui);
+                    lv_label_set_text(ui->status, "无法应用字号，已保留原字号");
+                    return;
+                }
+                ebook_state_save(ui->document, ui->state);
+            }
             render_menu(ui);
-            return;
-        } else {
-            return;
+        } else if(action == MEDIA_UP || action == MEDIA_DOWN) {
+            int next = LV_CLAMP(EBOOK_FONT_MIN, size + (action == MEDIA_UP ? -1 : 1), EBOOK_FONT_MAX);
+            if(next == size) return;
+            lv_font_t *preview = next == ui->state->font_px ? NULL : media_font(scaled(ui, next));
+            if(next != ui->state->font_px && !preview) {
+                lv_label_set_text(ui->status, "无法加载此字号");
+                return;
+            }
+            lv_font_t *font = preview ? preview : ui->font;
+            lv_obj_set_style_text_font(ui->value_label, font, 0);
+            lv_obj_set_height(ui->value_label, font->line_height);
+            if(ui->preview_font) lv_freetype_font_delete(ui->preview_font);
+            ui->preview_font = preview;
+            lv_roller_set_selected(ui->roller, next - EBOOK_FONT_MIN, LV_ANIM_OFF);
+            lv_label_set_text(ui->status, "上下滑选择　轻触或长按应用");
         }
-        {
-            size_t old_offset = ui->document->pages[ui->document->current_page];
-            ui->state->font_px = font_sizes[index];
-            rebuild_font(ui, old_offset);
-            ebook_state_save(ui->document, ui->state);
-        }
-        lv_roller_set_selected(ui->roller, (uint32_t)index, LV_ANIM_OFF);
     } else if(ui->view == VIEW_EXIT_CONFIRM) {
-        if(key == EBOOK_KEY_ENTER) {
+        if(action == MEDIA_TAP) {
             ui->should_exit = true;
-        } else if(key == EBOOK_KEY_BACK) {
+        } else if(action == MEDIA_HOLD) {
             close_msgbox(ui);
             render_reader(ui);
         }
@@ -587,6 +566,7 @@ bool ebook_ui_should_exit(const ebook_ui_t *ui) { return ui->should_exit; }
 
 void ebook_ui_save_position(ebook_ui_t *ui)
 {
+    if (!ui->document->page_count) return;
     ui->state->position = ui->document->pages[ui->document->current_page];
     ebook_state_save(ui->document, ui->state);
 }
@@ -594,7 +574,8 @@ void ebook_ui_save_position(ebook_ui_t *ui)
 void ebook_ui_destroy(ebook_ui_t *ui)
 {
     if(!ui) return;
-    close_msgbox(ui);
+    clear_body(ui);
+    lv_obj_clean(lv_screen_active());
     lv_style_reset(&ui->style_item);
     lv_style_reset(&ui->style_item_focused);
     if(ui->font) lv_freetype_font_delete(ui->font);

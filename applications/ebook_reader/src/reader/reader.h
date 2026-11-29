@@ -7,12 +7,7 @@
 
 #define EBOOK_MAX_BOOKMARKS 16
 #define EBOOK_SUMMARY_LEN 64
-
-typedef enum {
-    EBOOK_THEME_DAY = 0,
-    EBOOK_THEME_NIGHT,
-    EBOOK_THEME_EYE
-} ebook_theme_t;
+enum { EBOOK_FONT_MIN = 16, EBOOK_FONT_DEFAULT = 20, EBOOK_FONT_MAX = 32 };
 
 typedef struct {
     size_t offset;
@@ -23,7 +18,6 @@ typedef struct {
     uint64_t file_size;
     size_t position;
     int font_px;
-    ebook_theme_t theme;
     int brightness;
     int bookmark_count;
     ebook_bookmark_t bookmarks[EBOOK_MAX_BOOKMARKS];

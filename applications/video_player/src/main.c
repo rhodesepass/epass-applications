@@ -35,18 +35,20 @@ int main(int argc, char **argv)
     }
     if(mediaplayer_init(&mp, &platform.drm, platform.width, platform.height) < 0)
         goto cleanup_platform;
-    if(mediaplayer_play_video(&mp, argv[1]) < 0) {
+    int volume = vp_volume_load();
+    if(mediaplayer_play_video(&mp, argv[1], volume) < 0) {
+        const char *reason_zh = NULL, *reason_en = NULL;
         fprintf(stderr, "failed to start playback: %s\n", argv[1]);
-        goto cleanup_player;
+        if(!mediaplayer_incompatible(&mp, &reason_zh, &reason_en))
+            goto cleanup_player;
+        ui = vp_ui_create_incompatible(&platform, reason_zh, reason_en);
+        if(!ui) goto cleanup_player;
+    } else {
+        ui = vp_ui_create(&platform, &mp, volume);
+        if(!ui) goto cleanup_player;
     }
 
-    ui = vp_ui_create(&platform, &mp);
-    if(!ui) goto cleanup_player;
-
     while(!stopping && !vp_ui_should_exit(ui)) {
-        vp_key_event_t ev;
-        while(vp_platform_read_key_event(&platform, &ev))
-            vp_ui_handle_key_event(ui, &ev);
         vp_ui_tick(ui);
         uint32_t wait = lv_timer_handler();
         if(wait < 2) wait = 2;

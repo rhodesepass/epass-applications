@@ -68,6 +68,10 @@ typedef struct {
     atomic_int           pacer_hold;
     atomic_int           pacer_parked;
 
+    /* 开播失败且是媒体本身的问题时有内容，其它失败保持空串 */
+    char                 incompatible_zh[96];
+    char                 incompatible_en[96];
+
     hal_display_t       *hal_display;
 } mediaplayer_t;
 
@@ -83,8 +87,12 @@ int mediaplayer_init(mediaplayer_t *mp, hal_display_t *hal_display,
 int mediaplayer_destroy(mediaplayer_t *mp);
 
 /* 开播（非阻塞，循环播放）。横屏素材自动带 VP_ROT_CW_ANGLE 旋转。 */
-int mediaplayer_play_video(mediaplayer_t *mp, const char *file);
+int mediaplayer_play_video(mediaplayer_t *mp, const char *file, unsigned volume);
 int mediaplayer_stop(mediaplayer_t *mp);
+
+/* 开播失败且原因是媒体本身时写出中英两句（不含「媒体不兼容」前缀）。 */
+bool mediaplayer_incompatible(const mediaplayer_t *mp,
+                              const char **zh, const char **en);
 
 mp_status_t mediaplayer_get_status(mediaplayer_t *mp);
 
@@ -96,6 +104,8 @@ int mediaplayer_seek_ms(mediaplayer_t *mp, uint32_t target_ms);
 
 /* 异步切旋转角度（0/90/180/270）；切换瞬间视频层黑一拍 */
 int mediaplayer_set_rotation(mediaplayer_t *mp, int angle);
+bool mediaplayer_has_audio(mediaplayer_t *mp);
+void mediaplayer_set_volume(mediaplayer_t *mp, unsigned percent);
 int mediaplayer_get_rotation(mediaplayer_t *mp);
 
 uint32_t mediaplayer_get_position_ms(mediaplayer_t *mp);

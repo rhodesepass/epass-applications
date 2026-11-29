@@ -27,7 +27,7 @@ static bool tick(void *userdata)
     iv_app_t *app = userdata;
 
     if(stopping || iv_ui_should_exit(app->ui)) return false;
-    iv_ui_handle_key(app->ui, iv_platform_read_key(&app->platform));
+    iv_ui_tick(app->ui);
     uint32_t wait = lv_timer_handler();
     if(wait < 2) wait = 2;
     if(wait > 20) wait = 20;

@@ -28,7 +28,7 @@ static bool tick(void *userdata)
     ebook_app_t *app = userdata;
 
     if(stopping || ebook_ui_should_exit(app->ui)) return false;
-    ebook_ui_handle_key(app->ui, ebook_platform_read_key(&app->platform));
+    ebook_ui_tick(app->ui);
     uint32_t wait = lv_timer_handler();
     if(wait < 2) wait = 2;
     if(wait > 20) wait = 20;

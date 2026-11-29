@@ -319,8 +319,7 @@ static void state_path(const ebook_document_t *doc, char out[384])
 void ebook_state_defaults(ebook_state_t *state)
 {
     memset(state, 0, sizeof(*state));
-    state->font_px = 20;
-    state->theme = EBOOK_THEME_DAY;
+    state->font_px = EBOOK_FONT_DEFAULT;
     state->brightness = 5;
 }
 
@@ -344,8 +343,6 @@ bool ebook_state_load(const ebook_document_t *doc, ebook_state_t *state)
             state->position = (size_t)strtoull(value, NULL, 10);
         else if(strcmp(line, "font_px") == 0)
             state->font_px = atoi(value);
-        else if(strcmp(line, "theme") == 0)
-            state->theme = (ebook_theme_t)atoi(value);
         else if(strcmp(line, "brightness") == 0)
             state->brightness = atoi(value);
         else if(strcmp(line, "bookmark") == 0 &&
@@ -360,10 +357,8 @@ bool ebook_state_load(const ebook_document_t *doc, ebook_state_t *state)
     }
     fclose(fp);
     state->file_size = saved_size;
-    if(state->font_px != 18 && state->font_px != 20 &&
-       state->font_px != 22 && state->font_px != 26) state->font_px = 20;
-    if(state->theme < EBOOK_THEME_DAY || state->theme > EBOOK_THEME_EYE)
-        state->theme = EBOOK_THEME_DAY;
+    if(state->font_px < EBOOK_FONT_MIN || state->font_px > EBOOK_FONT_MAX)
+        state->font_px = EBOOK_FONT_DEFAULT;
     if(state->brightness < 1 || state->brightness > 9) state->brightness = 5;
     if(saved_size != doc->source_size) {
         state->position = 0;
@@ -383,9 +378,9 @@ bool ebook_state_save(const ebook_document_t *doc, const ebook_state_t *state)
     fp = fopen(temp, "w");
     if(!fp) return false;
     bool ok = fprintf(fp,
-        "version=1\nfile_size=%llu\nposition=%zu\nfont_px=%d\ntheme=%d\nbrightness=%d\n",
+        "version=1\nfile_size=%llu\nposition=%zu\nfont_px=%d\nbrightness=%d\n",
         (unsigned long long)doc->source_size, state->position, state->font_px,
-        (int)state->theme, state->brightness) > 0;
+        state->brightness) > 0;
     for(int i = 0; ok && i < state->bookmark_count; i++)
         ok = fprintf(fp, "bookmark=%zu|%s\n", state->bookmarks[i].offset,
                      state->bookmarks[i].summary) > 0;
