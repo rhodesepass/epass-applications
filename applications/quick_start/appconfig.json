@@ -1,9 +1,9 @@
 {
   "version": 2,
-  "app_ver": 1,
+  "app_ver": 2,
   "name": "快速上手",
   "uuid": "91ac0edf-448a-408d-9d2d-3b0b3bafb0cb",
-  "description": "新手教程：按键布局、设备自检与主程序各屏用法。",
+  "description": "了解通行证的操作方式，逐页熟悉播放器、应用和设备设置。",
   "icon": "icon.png",
   "executable": {
     "file": "quick_start"

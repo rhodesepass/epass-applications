@@ -1,5 +1,5 @@
 /* 离屏渲染教程各页到 PNG (dev 工具, 无需设备):
- *   preview <输出目录> [宽 高]     默认 360 640
+ *   preview <输出目录> [宽 高] [slider]     默认 360 640
  * 构建: cmake -DQUICK_START_PREVIEW=ON, 目标 quick_start_preview */
 #define _POSIX_C_SOURCE 200809L
 
@@ -55,7 +55,7 @@ static bool save_png(const char *path, const uint8_t *rgb565, int w, int h)
 
 int main(int argc, char **argv)
 {
-    if(argc < 2) { fprintf(stderr, "usage: %s <outdir> [w h]\n", argv[0]); return 1; }
+    if(argc < 2) { fprintf(stderr, "usage: %s <outdir> [w h] [slider]\n", argv[0]); return 1; }
     const char *outdir = argv[1];
     int w = argc > 3 ? atoi(argv[2]) : 360;
     int h = argc > 3 ? atoi(argv[3]) : 640;
@@ -71,6 +71,7 @@ int main(int argc, char **argv)
 
     tutorial_platform_t plat;
     memset(&plat, 0, sizeof(plat));
+    plat.input.has_slider = argc > 4 && strcmp(argv[4], "slider") == 0;
     plat.width = w;
     plat.height = h;
     tutorial_ui_t *ui = tutorial_ui_create(&plat);

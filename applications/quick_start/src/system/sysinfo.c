@@ -2,6 +2,7 @@
 
 #include "sysinfo.h"
 
+#include <dirent.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -47,7 +48,7 @@ bool sysinfo_mem_is_expected(unsigned mb)
 
 bool sysinfo_cma_is_expected(unsigned mb)
 {
-    return mb == 32;
+    return mb == (EPASS_PLATFORM_F1C ? 32u : 0u);
 }
 
 sysinfo_boot_t sysinfo_parse_boot_source(const char *cmdline)
@@ -71,16 +72,35 @@ bool sysinfo_read_model(char *buf, size_t size)
     return true;
 }
 
+static bool read_memory_reg_file(const char *path, unsigned *mb_out)
+{
+    FILE *fp = fopen(path, "r");
+    if(!fp) return false;
+    uint8_t raw[64];
+    size_t n = fread(raw, 1, sizeof(raw), fp);
+    fclose(fp);
+    return sysinfo_parse_memory_reg(raw, n, mb_out);
+}
+
 bool sysinfo_read_memory_mb(unsigned *mb_out)
 {
-    FILE *fp = fopen("/proc/device-tree/memory/reg", "r");
-    if(fp) {
-        uint8_t raw[64];
-        size_t n = fread(raw, 1, sizeof(raw), fp);
-        fclose(fp);
-        if(sysinfo_parse_memory_reg(raw, n, mb_out)) return true;
+    if(read_memory_reg_file("/proc/device-tree/memory/reg", mb_out)) return true;
+    /* d1s 的节点名带地址，procfs 是 memory@40000000 而不是 memory */
+    DIR *dir = opendir("/proc/device-tree");
+    if(dir) {
+        struct dirent *ent;
+        while((ent = readdir(dir))) {
+            if(strncmp(ent->d_name, "memory@", 7) != 0) continue;
+            char path[288];
+            snprintf(path, sizeof(path), "/proc/device-tree/%s/reg", ent->d_name);
+            if(read_memory_reg_file(path, mb_out)) {
+                closedir(dir);
+                return true;
+            }
+        }
+        closedir(dir);
     }
-    fp = fopen("/proc/meminfo", "r");
+    FILE *fp = fopen("/proc/meminfo", "r");
     if(!fp) return false;
     char line[128];
     unsigned long kb = 0;

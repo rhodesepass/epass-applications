@@ -18,7 +18,7 @@ bool sysinfo_parse_cma_mb(const char *meminfo, unsigned *mb_out);
 /* F1C200s 预期 64MB */
 bool sysinfo_mem_is_expected(unsigned mb);
 
-/* 显示层 + 视频要 32MB CMA */
+/* F1C 预留 32 MB，D1s 使用 IOMMU，CMA 预留为 0。 */
 bool sysinfo_cma_is_expected(unsigned mb);
 
 typedef enum {
@@ -35,7 +35,7 @@ sysinfo_boot_t sysinfo_parse_boot_source(const char *cmdline);
 /* /proc/device-tree/model, NUL 结尾 */
 bool sysinfo_read_model(char *buf, size_t size);
 
-/* 物理内存 MB: device-tree memory/reg 优先, 回退 /proc/meminfo MemTotal */
+/* 物理内存 MB: device-tree memory/reg 或 memory@<addr>/reg 优先, 回退 /proc/meminfo MemTotal */
 bool sysinfo_read_memory_mb(unsigned *mb_out);
 
 /* CMA 池大小 MB: /proc/meminfo CmaTotal (内核未开 CMA 时返回 false) */

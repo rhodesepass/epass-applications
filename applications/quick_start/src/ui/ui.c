@@ -1,8 +1,8 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "ui.h"
-#include "../system/storage.h"
-#include "../system/sysinfo.h"
+#include "d1s_guide.h"
+#include "../system/device_report.h"
 #include "../system/ve_check.h"
 
 #include <lvgl.h>
@@ -57,6 +57,7 @@ typedef enum { ARROW_LEFT, ARROW_RIGHT, ARROW_DOWN_LEFT, ARROW_UP_LEFT } arrow_d
 #define FADE_MS 120  /* 单程淡入/淡出时长, 翻页总耗时要加上两程 */
 
 struct tutorial_ui {
+    d1s_guide_t *guide;
     tutorial_platform_t *platform;
     lv_font_t *font_title, *font_body, *font_small;
     lv_obj_t *root;
@@ -65,6 +66,7 @@ struct tutorial_ui {
     int page_index;
     bool should_exit;
     bool is_720;
+    bool has_slider;
     char base_dir[192]; /* 资源根: 可执行文件所在目录 (启动器不保证 cwd) */
 
     /* 字体子集不保证有箭头字形, lv_line 自画; 点数组须比 lv_line 活得久 */
@@ -112,6 +114,11 @@ static lv_font_t *load_font(const char *role_path, const char *dev_file, int px)
     }
     return lv_freetype_font_create(path, LV_FREETYPE_FONT_RENDER_MODE_BITMAP,
                                    (uint32_t)px, LV_FREETYPE_FONT_STYLE_NORMAL);
+}
+
+lv_font_t *tutorial_body_font(int px)
+{
+    return load_font(FONT_BODY_PATH, "SourceHanSansSC-Regular.otf", px);
 }
 
 static lv_obj_t *make_label(tutorial_ui_t *ui, lv_obj_t *parent, const char *text,
@@ -181,6 +188,22 @@ static void build_page_keymap(tutorial_ui_t *ui)
 {
     const int w = ui->platform->width, h = ui->platform->height;
     const int arrow = scaled(ui, 20);
+
+    if(ui->has_slider) {
+        lv_obj_t *title = make_label(ui, ui->page, "欢迎使用\n电子通行证", ui->font_title, COL_ACCENT);
+        lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(title, LV_ALIGN_TOP_MID, 0, scaled(ui, 52));
+        lv_obj_t *gestures = make_label(ui, ui->page,
+            "触摸滑条\n\n上滑：上一项\n下滑：下一项\n轻触：确认\n静止长按 600 ms：取消",
+            ui->font_body, COL_TEXT);
+        lv_obj_set_style_text_align(gestures, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(gestures, LV_ALIGN_CENTER, 0, 0);
+        lv_obj_t *go = make_label(ui, ui->page,
+            "轻触继续教程\n长按跳过教程", ui->font_body, COL_ACCENT);
+        lv_obj_set_style_text_align(go, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(go, LV_ALIGN_BOTTOM_MID, 0, -scaled(ui, 48));
+        return;
+    }
 
     /* 欢迎语避开按键列: 720p 列占右侧上半屏 → 居中下移; 360p 列占左侧 → 放右上空区 */
     lv_obj_t *title = make_label(ui, ui->page, "欢迎使用\n电子通行证", ui->font_title, COL_ACCENT);
@@ -256,15 +279,21 @@ static void build_page_keymap(tutorial_ui_t *ui)
 static void update_summary(tutorial_ui_t *ui)
 {
     if(!ui->summary) return;
-    ve_check_status_t s = atomic_load(&ui->ve.status);
-    if(s == VE_CHECK_PENDING) {
-        lv_label_set_text(ui->summary, "环境检测中…");
-        lv_obj_set_style_text_color(ui->summary, COL_MUTED, 0);
-    } else if(ui->warn_static || s != VE_CHECK_OK) {
-        lv_label_set_text(ui->summary, "环境检查和预期不一致，程序可能无法正常运行。");
+    bool ve_bad = false;
+    if(ui->ve_started) {
+        ve_check_status_t s = atomic_load(&ui->ve.status);
+        if(s == VE_CHECK_PENDING) {
+            lv_label_set_text(ui->summary, "环境检测中…");
+            lv_obj_set_style_text_color(ui->summary, COL_MUTED, 0);
+            return;
+        }
+        ve_bad = s != VE_CHECK_OK;
+    }
+    if(ui->warn_static || ve_bad) {
+        lv_label_set_text(ui->summary, REPORT_WARNING);
         lv_obj_set_style_text_color(ui->summary, COL_WARN, 0);
     } else {
-        lv_label_set_text(ui->summary, "环境检测通过");
+        lv_label_set_text(ui->summary, REPORT_PASSED);
         lv_obj_set_style_text_color(ui->summary, COL_OK, 0);
     }
 }
@@ -315,102 +344,28 @@ static void build_page_selftest(tutorial_ui_t *ui)
     lv_obj_set_pos(title, x, y);
     y += scaled(ui, 66);
 
-    /* 设备版本 (与其它行一样横排) */
-    char model[96];
-    bool model_ok = sysinfo_read_model(model, sizeof(model));
-    if(!model_ok) { strcpy(model, "读取失败   WARNING"); ui->warn_static = true; }
-    y = selftest_row(ui, x, y, "设备版本", model, model_ok ? COL_TEXT : COL_WARN);
-
-    /* 机种类型: 只认 360p / 720p 两档 */
-    char text[64];
-    bool screen_ok = (w == 360 && h == 640) || (w == 720 && h == 1280);
-    if(screen_ok)
-        snprintf(text, sizeof(text), "%dp (%dx%d)", w, w, h);
-    else
-        snprintf(text, sizeof(text), "%dx%d   WARNING", w, h);
-    if(!screen_ok) ui->warn_static = true;
-    y = selftest_row(ui, x, y, "机种类型", text, screen_ok ? COL_TEXT : COL_WARN);
-
-    /* 启动方式 */
-    sysinfo_boot_t boot = sysinfo_read_boot_source();
-    bool boot_ok = boot != SYSINFO_BOOT_UNKNOWN;
-    if(!boot_ok) ui->warn_static = true;
-    y = selftest_row(ui, x, y, "启动方式",
-                     boot == SYSINFO_BOOT_NAND ? "NAND" :
-                     boot == SYSINFO_BOOT_SD ? "SD 卡" : "未知   WARNING",
-                     boot_ok ? COL_TEXT : COL_WARN);
-
-    /* 实际内存 + CMA (显示层和视频都从 CMA 拿大块连续内存, 少了会直接跑不起来) */
-    unsigned mb = 0, cma_mb = 0;
-    bool mem_ok = false;
-    bool ram_ok = sysinfo_read_memory_mb(&mb) && sysinfo_mem_is_expected(mb);
-    bool cma_ok = sysinfo_read_cma_mb(&cma_mb) && sysinfo_cma_is_expected(cma_mb);
-    mem_ok = ram_ok && cma_ok;
-    {
-        char ram_txt[24], cma_txt[24];
-        if(mb) snprintf(ram_txt, sizeof(ram_txt), "%uM", mb);
-        else strcpy(ram_txt, "读取失败");
-        if(cma_mb) snprintf(cma_txt, sizeof(cma_txt), "CMA %uM", cma_mb);
-        else strcpy(cma_txt, "无 CMA");
-        snprintf(text, sizeof(text), "%s / %s   %s", ram_txt, cma_txt,
-                 mem_ok ? "OK" : "WARNING");
-    }
-    if(!mem_ok) ui->warn_static = true;
-    y = selftest_row(ui, x, y, "实际内存", text, mem_ok ? COL_OK : COL_WARN);
-
-    /* 存储: 纯信息展示, 不并入自检结论 (SD-only 用法也算正常) */
-    storage_info_t st;
-    storage_probe(&st);
-
-    {
-        const char *nand_val = "未检出";
-        lv_color_t nand_color = COL_WARN;
-        if(st.nand_name[0]) {
-            nand_val = st.nand_name;
-            nand_color = COL_TEXT;
-        } else if(st.nand_present) {
-            nand_val = "已检出";
-            nand_color = COL_TEXT;
+    device_report_t report;
+    device_report_read(&report, w, h);
+    ui->warn_static = report.warning;
+    const lv_color_t colors[] = {COL_TEXT, COL_OK, COL_WARN, COL_MUTED};
+    for(int i = 0; i < REPORT_ROWS; ++i) {
+        report_row_t *row = &report.rows[i];
+        int top = y;
+        y = selftest_row(ui, x, y, row->caption, row->value, colors[row->status]);
+        if(i == REPORT_NAND && report.nand_detail[0]) {
+            lv_obj_t *detail = make_label(ui, ui->page, report.nand_detail, ui->font_small,
+                                          report.nand_warning ? COL_WARN : COL_MUTED);
+            lv_obj_set_width(detail, w - 2 * x);
+            lv_obj_set_pos(detail, x, top + scaled(ui, 28));
+            lv_obj_t *note = make_label(ui, ui->page, NAND_BAD_BLOCK_NOTE, ui->font_small, COL_MUTED);
+            lv_obj_set_width(note, w - 2 * x);
+            lv_obj_set_pos(note, x, top + scaled(ui, 50));
+            y = top + scaled(ui, 100);
         }
-        lv_obj_t *l = make_label(ui, ui->page, "NAND", ui->font_small, COL_MUTED);
-        lv_obj_set_pos(l, x, y);
-        l = make_label(ui, ui->page, nand_val, ui->font_body, nand_color);
-        lv_obj_set_pos(l, x + scaled(ui, 100), y - scaled(ui, 4));
-    }
-    if(st.nand_present) {
-        char det[80];
-        lv_color_t dc = COL_MUTED;
-        if(st.ubi_ok) {
-            snprintf(det, sizeof(det), "已知坏块 %d，还可容纳 %d 块",
-                     st.ubi_bad, st.ubi_reserved);
-            if(st.ubi_bad > 0 || st.ubi_reserved == 0) dc = COL_WARN;
-        } else {
-            strcpy(det, "UBI 卷信息读取失败");
-            dc = COL_WARN;
-        }
-        lv_obj_t *l = make_label(ui, ui->page, det, ui->font_small, dc);
-        lv_obj_set_width(l, w - 2 * x);
-        lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
-        lv_obj_set_pos(l, x, y + scaled(ui, 28));
-        l = make_label(ui, ui->page,
-                       "NAND坏块数量依靠OOB内部标记判断，不准。仅供参考。",
-                       ui->font_small, COL_MUTED);
-        lv_obj_set_width(l, w - 2 * x);
-        lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
-        lv_obj_set_pos(l, x, y + scaled(ui, 50));
-        y += scaled(ui, 100);
-    } else {
-        y += scaled(ui, 42);
     }
 
-    if(st.sd_present) {
-        storage_format_size(st.sd_bytes, text, sizeof(text));
-        y = selftest_row(ui, x, y, "SD 卡", text, COL_TEXT);
-    } else {
-        y = selftest_row(ui, x, y, "SD 卡", "未插入", COL_MUTED);
-    }
-
-    /* 视频解码器 (异步) */
+#if EPASS_PLATFORM_F1C
+    /* 视频解码器 (异步)。寄存器图是 F1C 的，d1s 上不跑。 */
     lv_obj_t *l = make_label(ui, ui->page, "视频解码器", ui->font_small, COL_MUTED);
     lv_obj_set_pos(l, x, y);
     ui->ve_value = make_label(ui, ui->page, "检测中…", ui->font_body, COL_TEXT);
@@ -421,6 +376,7 @@ static void build_page_selftest(tutorial_ui_t *ui)
     lv_label_set_long_mode(ui->ve_detail, LV_LABEL_LONG_WRAP);
     lv_obj_set_pos(ui->ve_detail, x, y);
     y += scaled(ui, 56);
+#endif
 
     /* 汇总 */
     ui->summary = make_label(ui, ui->page, "", ui->font_body, COL_MUTED);
@@ -428,12 +384,14 @@ static void build_page_selftest(tutorial_ui_t *ui)
     lv_label_set_long_mode(ui->summary, LV_LABEL_LONG_WRAP);
     lv_obj_set_pos(ui->summary, x, y);
 
+#if EPASS_PLATFORM_F1C
     if(!ui->ve_started) {
         ui->ve_started = true;
         ve_check_start(&ui->ve); /* 教程独占前台, 此时视频解码必然停着, 可安全扰动 PLL_VE */
     }
     ui->ve_shown = false;
     ve_show_result(ui); /* 回看本页时可能已出结果 */
+#endif
     update_summary(ui);
 
     lv_obj_t *foot = make_label(ui, ui->page,
@@ -567,6 +525,7 @@ static void build_page_community(tutorial_ui_t *ui)
     lv_obj_align(url, LV_ALIGN_CENTER, 0, scaled(ui, 158));
 
     lv_obj_t *done = make_label(ui, ui->page,
+        ui->has_slider ? "本教程后续可通过“应用”打开。\n轻触完成教程" :
         "本教程后续可通过“应用”打开。\n按 KEY_3 完成教程",
         ui->font_small, COL_MUTED);
     lv_obj_set_style_text_align(done, LV_TEXT_ALIGN_CENTER, 0);
@@ -577,6 +536,7 @@ static void build_page_community(tutorial_ui_t *ui)
 
 static void build_page(tutorial_ui_t *ui)
 {
+    ui->has_slider = hal_input_has_slider(&ui->platform->input);
     ui->ve_value = ui->ve_detail = ui->summary = NULL; /* 旧页对象即将销毁 */
     ui->arrow_count = 0;
     ui->preload_hold = true;
@@ -587,6 +547,12 @@ static void build_page(tutorial_ui_t *ui)
     case PAGE_SELFTEST: build_page_selftest(ui); break;
     case PAGE_PLAYBACK:
         build_shot_page(ui, "默认画面 (播放态)", "playback",
+            ui->has_slider ?
+            "开机后循环播放当前干员的立绘视频。\n"
+            "· 播放画面不响应滑条操作\n"
+            "· 单击电源键进入主菜单\n"
+            "· 双击电源键查看扩列图\n"
+            "· 长按电源键弹出关机确认" :
             "开机后停留的待机画面, 循环播放当前干员的立绘视频。\n"
             "· KEY_1 / KEY_2  打开干员列表\n"
             "· KEY_3  查看扩列图\n"
@@ -595,6 +561,11 @@ static void build_page(tutorial_ui_t *ui)
         break;
     case PAGE_MAINMENU:
         build_shot_page(ui, "主菜单", "mainmenu",
+            ui->has_slider ?
+            "播放画面单击电源键进入。\n"
+            "· 上下滑动选择，轻触确认\n"
+            "· 干员 / 扩列图 / 应用 / 文件 / 设置 / 设备\n"
+            "· 长按滑条或单击电源键返回播放画面" :
             "播放画面按 KEY_4 进入, 是各功能的总入口。\n"
             "· 六宫格: 干员 / 扩列图 / 应用 / 文件 / 设置 / 设备\n"
             "· 底部: 亮度调节、重启程序、关机\n"
@@ -602,6 +573,12 @@ static void build_page(tutorial_ui_t *ui)
         break;
     case PAGE_OPLIST:
         build_shot_page(ui, "干员列表", "oplist",
+            ui->has_slider ?
+            "从主菜单选择“干员”进入。\n"
+            "· 上下滑动选择，轻触切换当前干员\n"
+            "· 长按干员进入排序，上下滑动移动\n"
+            "· 再次长按保存排序\n"
+            "· 单击电源键返回播放画面" :
             "播放画面按 KEY_1 / KEY_2 直接进入\n"
             "· 选中干员即切换当前播放的立绘\n"
             "· #78c8ff 按住 KEY_3# 进入重新排序: KEY_1/2 移动, KEY_4 保存\n"
@@ -609,6 +586,11 @@ static void build_page(tutorial_ui_t *ui)
         break;
     case PAGE_DISPIMG:
         build_shot_page(ui, "扩列图", "dispimg",
+            ui->has_slider ?
+            "双击电源键进入，展示 /dispimg 里的图片。\n"
+            "· 上下滑动翻页，轻触或长按返回\n"
+            "· 支持 JPG / PNG / BMP / GIF\n"
+            "· 图片推荐用 Web 管理器或手机 APP 管理" :
             "播放画面按 KEY_3 进入, 展示 /dispimg 里的图片。\n"
             "· KEY_1/2 翻页, KEY_3/4 返回\n"
             "· 支持 JPG / PNG / BMP / GIF\n"
@@ -624,6 +606,11 @@ static void build_page(tutorial_ui_t *ui)
         break;
     case PAGE_SETTINGS:
         build_shot_page(ui, "设置", "settings",
+            ui->has_slider ?
+            "调整播放与系统行为。\n"
+            "· 切换模式：顺序 / 随机 / 手动\n"
+            "· 自动切换间隔、低电量自动关机、主题等\n"
+            "· 下拉框：轻触编辑，上下滑动选择，再轻触确认" :
             "调整播放与系统行为。\n"
             "· 切换模式: 顺序 / 随机 / 手动\n"
             "· 自动切换间隔、低电量自动关机、主题等\n"
@@ -631,22 +618,27 @@ static void build_page(tutorial_ui_t *ui)
         break;
     case PAGE_USB:
         build_shot_page(ui, "USB 模式", "usbselect",
-            "插入 USB 线时弹出用途选择。\n"
+            "连接电脑时沿用上次的 USB 模式，并询问是否切换。\n"
             "· 管理APP:连接网页/安卓APP\n"
             "· 文件MTP: 传输文件\n"
             "· FIDO密钥: 模拟#78c8ff 不安全 #的FIDO令牌\n"
-            "· 换模式: 插拔USB线。或打开设备设置，选择 重置USB模式");
+            "· 换模式: 打开设备设置，选择 USB 模式。");
         break;
     case PAGE_SYSINFO:
         build_shot_page(ui, "设备信息", "sysinfo",
+            ui->has_slider ?
+            "查看存储占用与版本，从主菜单“设备”进入。\n"
+            "· NAND / SD 卡容量、系统版本\n"
+            "· 可在此格式化数据盘\n"
+            "· 确认框：轻触确定，长按取消" :
             "查看存储占用与版本, 从主菜单“设备”进入。\n"
-            "· NAND / SD 卡容量、系统与程序版本\n"
-            "· 可在此格式化数据盘 (有二次确认)\n"
+            "· NAND / SD 卡容量、系统版本\n"
+            "· 可在此格式化数据盘\n"
             "· 确认框: KEY_3 确定, KEY_4 取消");
         break;
     case PAGE_MAINTENANCE:
         build_shot_page(ui, "系统维护", "applist",
-            "更详细的设置可在 应用-系统维护 里打开:\n"
+            "更多设置可在 应用-系统维护 里打开:\n"
             "· 格式化数据盘\n"
             "· 恢复出厂设置\n"
             "· 设置拓展口功能\n"
@@ -662,11 +654,11 @@ static void build_page(tutorial_ui_t *ui)
     snprintf(pageno, sizeof(pageno), "%d / %d", ui->page_index + 1, PAGE_COUNT);
     lv_label_set_text(ui->pageno, pageno);
     if(ui->page_index == 0)
-        lv_label_set_text(ui->hint, "KEY_3 继续 · KEY_4 跳过");
+        lv_label_set_text(ui->hint, ui->has_slider ? "轻触继续 · 长按跳过" : "KEY_3 继续 · KEY_4 跳过");
     else if(ui->page_index == PAGE_COUNT - 1)
-        lv_label_set_text(ui->hint, "KEY_1 上一页 · KEY_3 完成");
+        lv_label_set_text(ui->hint, ui->has_slider ? "上滑上一页 · 轻触完成" : "KEY_1 上一页 · KEY_3 完成");
     else
-        lv_label_set_text(ui->hint, "KEY_1/KEY_3 翻页 · KEY_4 退出");
+        lv_label_set_text(ui->hint, ui->has_slider ? "滑动翻页 轻触继续 长按退出" : "KEY_1/KEY_3 翻页 · KEY_4 退出");
 }
 
 /* 翻页: 先用遮罩盖住再重建。重建期间主线程要卡上几百毫秒 (字形 rasterize 等),
@@ -703,6 +695,16 @@ tutorial_ui_t *tutorial_ui_create(tutorial_platform_t *platform)
         if(!getcwd(ui->base_dir, sizeof(ui->base_dir))) strcpy(ui->base_dir, ".");
     }
 
+#if !EPASS_PLATFORM_F1C
+    platform->slider_guide = hal_input_has_slider(&platform->input);
+    if(platform->slider_guide) {
+        platform->input.suppress_scroll_after_hold = true;
+        platform->input.slider_step = 320;
+        ui->guide = d1s_guide_create(platform, ui->base_dir);
+        if(!ui->guide) { free(ui); return NULL; }
+        return ui;
+    }
+#endif
     ui->font_title = load_font(FONT_TITLE_PATH, "SourceHanSerifSC-Heavy.otf", scaled(ui, 30));
     ui->font_body = load_font(FONT_BODY_PATH, "SourceHanSansSC-Regular.otf", scaled(ui, 19));
     ui->font_small = load_font(FONT_BODY_PATH, "SourceHanSansSC-Regular.otf", scaled(ui, 15));
@@ -739,6 +741,10 @@ tutorial_ui_t *tutorial_ui_create(tutorial_platform_t *platform)
 
 void tutorial_ui_handle_key(tutorial_ui_t *ui, tutorial_key_t key)
 {
+    if(ui->guide) {
+        ui->should_exit = d1s_guide_handle_key(ui->guide, key);
+        return;
+    }
     switch(key) {
     case TUTORIAL_KEY_PREV:
         if(ui->page_index > 0) { ui->page_index--; goto_page(ui); }
@@ -758,6 +764,12 @@ void tutorial_ui_handle_key(tutorial_ui_t *ui, tutorial_key_t key)
 
 void tutorial_ui_tick(tutorial_ui_t *ui)
 {
+    if(ui->guide) {
+        d1s_guide_tick(ui->guide);
+        return;
+    }
+    if(ui->has_slider != hal_input_has_slider(&ui->platform->input))
+        build_page(ui);
     if(ui->ve_started && !ui->ve_shown && ui->ve_value)
         ve_show_result(ui);
     /* 刚翻完页: 这一轮让给 lv_timer_handler 先把新页面画出来, 别拿解码挡住这一帧 */
@@ -776,6 +788,11 @@ bool tutorial_ui_should_exit(const tutorial_ui_t *ui)
 void tutorial_ui_destroy(tutorial_ui_t *ui)
 {
     if(!ui) return;
+    if(ui->guide) {
+        d1s_guide_destroy(ui->guide);
+        free(ui);
+        return;
+    }
     /* VE 检测线程可能还在跑且会写 ui->ve, 等它收尾 (最多 ~1.5s) */
     for(int i = 0; i < 150 && ui->ve_started &&
         atomic_load(&ui->ve.status) == VE_CHECK_PENDING; i++)

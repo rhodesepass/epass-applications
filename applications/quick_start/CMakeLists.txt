@@ -2,11 +2,14 @@ set(APPLICATION_NAME quick_start)
 
 # 纯逻辑部分独立成库, 供单测复用 (device-tree 解析 / VE 判定不碰硬件)
 add_library(quick_start_core STATIC
+    src/system/device_report.c
     src/system/sysinfo.c
     src/system/storage.c
     src/system/ve_check.c
 )
 target_compile_features(quick_start_core PUBLIC c_std_11)
+target_compile_definitions(quick_start_core PRIVATE
+    EPASS_PLATFORM_F1C=${EPASS_PLATFORM_F1C})
 target_include_directories(quick_start_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/system)
 target_compile_options(quick_start_core PRIVATE
@@ -17,6 +20,7 @@ add_executable(${APPLICATION_NAME}
     src/main.c
     src/port/platform.c
     src/ui/ui.c
+    src/ui/d1s_guide.c
 )
 target_compile_features(${APPLICATION_NAME} PRIVATE c_std_11)
 target_include_directories(${APPLICATION_NAME} PRIVATE
@@ -31,10 +35,14 @@ target_compile_options(${APPLICATION_NAME} PRIVATE
     ${LIBDRM_CFLAGS_OTHER}
     ${FREETYPE_CFLAGS_OTHER}
 )
+target_compile_definitions(${APPLICATION_NAME} PRIVATE
+    EPASS_PLATFORM_F1C=${EPASS_PLATFORM_F1C}
+)
 target_link_libraries(${APPLICATION_NAME} PRIVATE
     hal_display
     quick_start_core
     hal_input
+    media_ui
     lvgl
     epass_fonts
     PNG::PNG
@@ -52,6 +60,7 @@ if(QUICK_START_PREVIEW)
     add_executable(quick_start_preview
         tools/preview.c
         src/ui/ui.c
+        src/ui/d1s_guide.c
         src/port/platform.c
     )
     target_compile_features(quick_start_preview PRIVATE c_std_11)
@@ -61,8 +70,11 @@ if(QUICK_START_PREVIEW)
         ${LIBDRM_INCLUDE_DIRS}
         ${FREETYPE_INCLUDE_DIRS}
     )
+    target_compile_definitions(quick_start_preview PRIVATE
+        EPASS_PLATFORM_F1C=${EPASS_PLATFORM_F1C}
+    )
     target_link_libraries(quick_start_preview PRIVATE
-        hal_display quick_start_core hal_input lvgl epass_fonts PNG::PNG
+        hal_display quick_start_core hal_input media_ui lvgl epass_fonts PNG::PNG
         ${LIBDRM_LIBRARIES} ${FREETYPE_LIBRARIES} pthread m)
 endif()
 
@@ -81,6 +93,11 @@ install(TARGETS ${APPLICATION_NAME}
 install(FILES appconfig.json icon.png
     DESTINATION ${APPLICATION_NAME}
     COMPONENT applications)
-install(DIRECTORY assets
-    DESTINATION ${APPLICATION_NAME}
+install(DIRECTORY assets/shots
+    DESTINATION ${APPLICATION_NAME}/assets
     COMPONENT applications)
+if(NOT EPASS_PLATFORM_F1C)
+    install(DIRECTORY assets/d1s
+        DESTINATION ${APPLICATION_NAME}/assets
+        COMPONENT applications)
+endif()

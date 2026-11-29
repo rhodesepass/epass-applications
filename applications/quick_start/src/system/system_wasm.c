@@ -1,6 +1,6 @@
 /*
  * quick_start_core 带 IO 部分的 wasm 桩: 浏览器里没有 device-tree/UBI/VE 寄存器,
- * 系统信息页展示一台"标准 F1C200s"的代表性数据, 教程内容不受影响。
+ * 系统信息页使用 D1s 示例数据。
  * 纯解析函数(单测覆盖的那些)不在此文件——wasm 构建根本不编它们的调用方之外的部分。
  * 只由 tools/build_wasm_lvgl.sh 用 emcc 编, 替代 sysinfo.c/storage.c/ve_check.c。
  */
@@ -17,7 +17,7 @@
 
 bool sysinfo_read_model(char *buf, size_t size)
 {
-    snprintf(buf, size, "epass F1C200s (wasm preview)");
+    snprintf(buf, size, "ePass Next D1s (WASM 预览)");
     return true;
 }
 
