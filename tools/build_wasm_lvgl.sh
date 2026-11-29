@@ -102,7 +102,7 @@ emcc \
     -I "applications/$APP/src/port" \
     -I "applications/$APP/src/ui" \
     -I "applications/$APP/src/system" \
-    -DLV_CONF_PATH="\"$(realpath "$LV_CONF_WASM")\"" \
+    -DEPASS_PLATFORM_F1C=0 -DLV_CONF_PATH="\"$(realpath "$LV_CONF_WASM")\"" \
     -DFONT_REGISTRY_DIR="\"/fonts\"" \
     -O2 -Wall \
     -sUSE_FREETYPE=1 \

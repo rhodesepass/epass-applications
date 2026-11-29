@@ -18,8 +18,7 @@ bool sysinfo_parse_cma_mb(const char *meminfo, unsigned *mb_out);
 /* F1C200s 预期 64MB */
 bool sysinfo_mem_is_expected(unsigned mb);
 
-/* F1C 预留 32 MB，D1s 使用 IOMMU，CMA 预留为 0。 */
-bool sysinfo_cma_is_expected(unsigned mb);
+bool sysinfo_dma_is_expected(unsigned cma_mb, bool iommu);
 
 typedef enum {
     SYSINFO_BOOT_NAND,
@@ -38,8 +37,9 @@ bool sysinfo_read_model(char *buf, size_t size);
 /* 物理内存 MB: device-tree memory/reg 或 memory@<addr>/reg 优先, 回退 /proc/meminfo MemTotal */
 bool sysinfo_read_memory_mb(unsigned *mb_out);
 
-/* CMA 池大小 MB: /proc/meminfo CmaTotal (内核未开 CMA 时返回 false) */
+/* 未配置 CMA 时 /proc/meminfo 可省略 CmaTotal，按 0 MB 处理。 */
 bool sysinfo_read_cma_mb(unsigned *mb_out);
+bool sysinfo_display_uses_iommu(void);
 
 /* /proc/cmdline → 启动介质 */
 sysinfo_boot_t sysinfo_read_boot_source(void);

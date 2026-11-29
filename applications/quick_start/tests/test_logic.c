@@ -54,12 +54,15 @@ static void test_cma_parse(void)
     unsigned mb = 0;
     assert(sysinfo_parse_cma_mb(meminfo, &mb));
     assert(mb == 32);
-    assert(sysinfo_cma_is_expected(mb));
+    assert(sysinfo_dma_is_expected(mb, false));
 
-    /* 只有 16MB CMA: 显示层 + 视频不够用, 应触发 WARNING */
     assert(sysinfo_parse_cma_mb("CmaTotal:          16384 kB\n", &mb));
     assert(mb == 16);
-    assert(!sysinfo_cma_is_expected(mb));
+    assert(sysinfo_dma_is_expected(mb, false) == !EPASS_PLATFORM_F1C);
+    assert(sysinfo_parse_cma_mb("CmaTotal:              0 kB\n", &mb));
+    assert(mb == 0);
+    assert(!sysinfo_dma_is_expected(mb, false));
+    assert(sysinfo_dma_is_expected(mb, true) == !EPASS_PLATFORM_F1C);
 
     /* CmaFree 不能被误当成 CmaTotal */
     assert(!sysinfo_parse_cma_mb("CmaFree:           32000 kB\n", &mb));

@@ -29,7 +29,7 @@ bool sysinfo_read_memory_mb(unsigned *mb_out)
 
 bool sysinfo_read_cma_mb(unsigned *mb_out)
 {
-    if(mb_out) *mb_out = 32;
+    if(mb_out) *mb_out = 0;
     return true;
 }
 
@@ -38,9 +38,14 @@ bool sysinfo_mem_is_expected(unsigned mb)
     return mb == 64;
 }
 
-bool sysinfo_cma_is_expected(unsigned mb)
+bool sysinfo_dma_is_expected(unsigned cma_mb, bool iommu)
 {
-    return mb == 32;
+    return cma_mb > 0 || iommu;
+}
+
+bool sysinfo_display_uses_iommu(void)
+{
+    return true;
 }
 
 sysinfo_boot_t sysinfo_read_boot_source(void)

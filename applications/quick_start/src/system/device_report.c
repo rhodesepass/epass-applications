@@ -35,9 +35,13 @@ void device_report_read(device_report_t *r, int width, int height)
     if(sysinfo_read_memory_mb(&mb)) {
         bool ok = sysinfo_mem_is_expected(mb);
         if(sysinfo_read_cma_mb(&cma_mb)) {
-            ok = ok && sysinfo_cma_is_expected(cma_mb);
-            snprintf(row->value, sizeof(row->value), "%u MB / CMA %u MB   %s",
-                     mb, cma_mb, ok ? "OK" : "WARNING");
+            bool iommu = sysinfo_display_uses_iommu();
+            ok = ok && sysinfo_dma_is_expected(cma_mb, iommu);
+            const char *iommu_status = "";
+            if(!EPASS_PLATFORM_F1C)
+                iommu_status = iommu ? " / IOMMU 已启用" : " / IOMMU 未启用";
+            snprintf(row->value, sizeof(row->value), "%u MB / CMA %u MB%s   %s",
+                     mb, cma_mb, iommu_status, ok ? "OK" : "WARNING");
         } else {
             snprintf(row->value, sizeof(row->value), "%u MB / CMA 读取失败   WARNING", mb);
             ok = false;

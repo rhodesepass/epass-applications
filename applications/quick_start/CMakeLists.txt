@@ -8,7 +8,7 @@ add_library(quick_start_core STATIC
     src/system/ve_check.c
 )
 target_compile_features(quick_start_core PUBLIC c_std_11)
-target_compile_definitions(quick_start_core PRIVATE
+target_compile_definitions(quick_start_core PUBLIC
     EPASS_PLATFORM_F1C=${EPASS_PLATFORM_F1C})
 target_include_directories(quick_start_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/system)

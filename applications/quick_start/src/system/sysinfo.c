@@ -46,9 +46,9 @@ bool sysinfo_mem_is_expected(unsigned mb)
     return mb == 64;
 }
 
-bool sysinfo_cma_is_expected(unsigned mb)
+bool sysinfo_dma_is_expected(unsigned cma_mb, bool iommu)
 {
-    return mb == (EPASS_PLATFORM_F1C ? 32u : 0u);
+    return EPASS_PLATFORM_F1C ? cma_mb == 32 : cma_mb > 0 || iommu;
 }
 
 sysinfo_boot_t sysinfo_parse_boot_source(const char *cmdline)
@@ -118,12 +118,29 @@ bool sysinfo_read_cma_mb(unsigned *mb_out)
     FILE *fp = fopen("/proc/meminfo", "r");
     if(!fp) return false;
     char line[128];
-    bool found = false;
+    unsigned mb = 0;
     while(fgets(line, sizeof(line), fp)) {
-        if(sysinfo_parse_cma_mb(line, mb_out)) { found = true; break; }
+        if(sysinfo_parse_cma_mb(line, &mb)) break;
     }
+    bool ok = !ferror(fp);
     fclose(fp);
-    return found;
+    if(ok) *mb_out = mb;
+    return ok;
+}
+
+bool sysinfo_display_uses_iommu(void)
+{
+#if EPASS_PLATFORM_F1C
+    return false;
+#else
+    FILE *fp = fopen("/sys/bus/platform/devices/5100000.mixer/iommu_group/type", "r");
+    if(!fp) return false;
+    char type[16];
+    bool translated = fscanf(fp, "%15s", type) == 1 &&
+        (!strcmp(type, "DMA") || !strcmp(type, "DMA-FQ"));
+    fclose(fp);
+    return translated;
+#endif
 }
 
 sysinfo_boot_t sysinfo_read_boot_source(void)
