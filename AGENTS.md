@@ -40,7 +40,9 @@ devbox 容器里 :8080 静态服务托管整个 `build-wasm/`,编完刷新浏览
    静态 app 结构体,零 `#ifdef`(双端复用靠链接不同平台实现,不靠宏)。
    逻辑单独放 `src/logic.c` + 单测(`tests/`,参考 snake)
 4. `applications/<app>/icon.png` — 128×128 RGBA(PIL 画个占位即可)
-5. `applications/CMakeLists.txt` 加一行 `add_subdirectory(<app>)`
+5. `applications/CMakeLists.txt` 加一行 `epass_add_application(<app>)`。
+   只在部分 SoC 上编就写 `epass_add_application(<app> PLATFORMS f1c)`
+   （`f1c` / `d1s`，不写则两个都编）
 
 约束:
 - 画面 360×640 逻辑坐标(`GAME_LOGICAL_WIDTH/HEIGHT`),绘制只用
