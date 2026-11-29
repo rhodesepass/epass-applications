@@ -57,6 +57,7 @@ typedef enum {
     HAL_DISPLAY_LAYER_MODE_ARGB8888,
     HAL_DISPLAY_LAYER_MODE_MB32_NV12, //allwinner specific format
     HAL_DISPLAY_LAYER_MODE_ARGB1555,
+    HAL_DISPLAY_LAYER_MODE_C8,
 } hal_display_layer_mode_t;
 
 typedef enum {
@@ -101,6 +102,7 @@ typedef struct{
     // CRTC_ID/SRC_*/CRTC_* 一起 commit——plane 用真实帧启用，无需黑 buffer
     bool needs_full_mount;
     int16_t geo_x, geo_y;
+    int geo_src_x, geo_src_y;
     int geo_src_w, geo_src_h, geo_dst_w, geo_dst_h;
 } hal_display_layer_t;
 
@@ -167,6 +169,7 @@ int hal_display_rm_fb(hal_display_t *hal_display,uint32_t fb_id,uint32_t gem_han
 // 惰性挂载：只记录几何，plane 由显示线程在下一个 FLIP_FB 时携带真实帧启用。
 // 调用时机须保证该层没有在飞的 FLIP(解码线程未跑)
 int hal_display_set_layer_geometry(hal_display_t *hal_display,int layer_id,int x,int y,int src_w,int src_h,int dst_w,int dst_h);
+int hal_display_set_layer_geometry_rect(hal_display_t *hal_display,int layer_id,int x,int y,int src_x,int src_y,int src_w,int src_h,int dst_w,int dst_h);
 // 同步 disable plane(CRTC_ID/FB_ID=0)。最底层关掉后露出 DEBE 背景色(黑)；
 // 之后的 RmFB 不会碰到在屏 fb。需要 suniv quirks 内核(0014)否则可能被 atomic_check 拒
 int hal_display_disable_layer_sync(hal_display_t *hal_display,int layer_id);

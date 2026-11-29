@@ -2,6 +2,16 @@ cmake_minimum_required(VERSION 3.10)
 project(epass_applications C)
 include(CTest)
 
+set(EPASS_PLATFORM "d1s" CACHE STRING "Target SoC platform (f1c|d1s)")
+set_property(CACHE EPASS_PLATFORM PROPERTY STRINGS f1c d1s)
+if(EPASS_PLATFORM STREQUAL "f1c")
+  set(EPASS_PLATFORM_F1C 1)
+elseif(EPASS_PLATFORM STREQUAL "d1s")
+  set(EPASS_PLATFORM_F1C 0)
+else()
+  message(FATAL_ERROR "EPASS_PLATFORM must be f1c or d1s")
+endif()
+
 # ============================================================================
 # 编译选项
 # ============================================================================
@@ -21,6 +31,15 @@ find_package(PNG REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBDRM REQUIRED libdrm)
 pkg_check_modules(FREETYPE REQUIRED freetype2)
+find_package(srgnvdec REQUIRED CONFIG)
+
+get_target_property(_srgnvdec_defs srgnvdec::srgnvdec INTERFACE_COMPILE_DEFINITIONS)
+string(REGEX MATCH "SRGNVDEC_UAPI_PRESTABLE=([01])" _m "${_srgnvdec_defs}")
+set(_srgnvdec_prestable "${CMAKE_MATCH_1}")
+if(NOT _srgnvdec_prestable STREQUAL "${EPASS_PLATFORM_F1C}")
+  message(FATAL_ERROR "srgnvdec UAPI_PRESTABLE=${_srgnvdec_prestable}, "
+    "but EPASS_PLATFORM=${EPASS_PLATFORM} needs ${EPASS_PLATFORM_F1C}")
+endif()
 
 # 系统共享字体 (buildroot 的 epass-fonts 包)。找到就用它导出的目录, 编译期把
 # FONT_REGISTRY_DIR 定成该路径, 应用不再自带字体。找不到 (纯本地 dev 构建,

@@ -1,6 +1,7 @@
 #include <drm_fourcc.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <glob.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -129,8 +130,15 @@ static int hal_display_discover_plane_props(hal_display_t *hal_display, int laye
         else if (!strcmp(prop->name, "CRTC_Y"))  p->crtc_y  = prop->prop_id;
         else if (!strcmp(prop->name, "CRTC_W"))  p->crtc_w  = prop->prop_id;
         else if (!strcmp(prop->name, "CRTC_H"))  p->crtc_h  = prop->prop_id;
-        else if (!strcmp(prop->name, "alpha"))   p->alpha   = prop->prop_id;
-        else if (!strcmp(prop->name, "zpos"))    p->zpos    = prop->prop_id;
+        else if (!strcmp(prop->name, "alpha") || !strcmp(prop->name, "zpos")) {
+            // D1s 的固定层序是只读属性，即使写回原值也会让整个 commit 返回 EINVAL。
+            if (prop->flags & DRM_MODE_PROP_IMMUTABLE) {
+                log_info("plane %d: %s is immutable (value %llu)", layer_id,
+                         prop->name, (unsigned long long)props->prop_values[i]);
+            }
+            else if (!strcmp(prop->name, "alpha")) p->alpha = prop->prop_id;
+            else                                  p->zpos = prop->prop_id;
+        }
         drmModeFreeProperty(prop);
     }
     drmModeFreeObjectProperties(props);
@@ -222,8 +230,8 @@ static void* hal_display_display_thread(void *arg){
                 if(layer->needs_full_mount){
                     uint32_t pl = hal_display->plane_ids[i];
                     drmModeAtomicAddProperty(req, pl, p->crtc_id, hal_display->crtc_id);
-                    drmModeAtomicAddProperty(req, pl, p->src_x, 0);
-                    drmModeAtomicAddProperty(req, pl, p->src_y, 0);
+                    drmModeAtomicAddProperty(req, pl, p->src_x, (uint64_t)layer->geo_src_x << 16);
+                    drmModeAtomicAddProperty(req, pl, p->src_y, (uint64_t)layer->geo_src_y << 16);
                     drmModeAtomicAddProperty(req, pl, p->src_w, (uint64_t)layer->geo_src_w << 16);
                     drmModeAtomicAddProperty(req, pl, p->src_h, (uint64_t)layer->geo_src_h << 16);
                     drmModeAtomicAddProperty(req, pl, p->crtc_x, (uint64_t)(int64_t)layer->geo_x);
@@ -429,14 +437,49 @@ int hal_display_mount_layer_alpha(hal_display_t *hal_display,int layer_id,int x,
     return rc;
 }
 
+static int hal_display_open_device(void){
+    glob_t cards = {0};
+    int selected = -1;
+
+    if (glob("/dev/dri/card[0-9]*", 0, NULL, &cards) != 0) {
+        globfree(&cards);
+        return -1;
+    }
+    for (size_t i = 0; i < cards.gl_pathc; i++) {
+        int fd = open(cards.gl_pathv[i], O_RDWR | O_CLOEXEC);
+        if (fd < 0)
+            continue;
+        drmVersionPtr version = drmGetVersion(fd);
+        bool native = version && version->name &&
+                      strcmp(version->name, "simpledrm") != 0;
+        bool sun4i = native && strcmp(version->name, "sun4i-drm") == 0;
+        drmModeRes *res = native ? drmModeGetResources(fd) : NULL;
+        bool usable = res && res->count_crtcs > 0 && res->count_connectors > 0;
+        if (usable && (sun4i || selected < 0)) {
+            if (selected >= 0)
+                close(selected);
+            selected = fd;
+            log_info("DRM device: %s (%s)", cards.gl_pathv[i], version->name);
+        } else {
+            close(fd);
+        }
+        drmModeFreeResources(res);
+        drmFreeVersion(version);
+        if (usable && sun4i)
+            break;
+    }
+    globfree(&cards);
+    return selected;
+}
+
 int hal_display_init(hal_display_t *hal_display){
     int ret;
 
     memset(hal_display, 0, sizeof(hal_display_t));
 
-    hal_display->fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    hal_display->fd = hal_display_open_device();
     if (hal_display->fd < 0) {
-        log_error("open /dev/dri/card0 failed");
+        log_error("no native DRM modesetting device available");
         return -1;
     }
 
@@ -494,8 +537,9 @@ int hal_display_init(hal_display_t *hal_display){
     }
 
     hal_display->conn = drmModeGetConnector(hal_display->fd, hal_display->conn_id);
-    if (!hal_display->conn) {
-        log_error("drmModeGetConnector failed");
+    if (!hal_display->conn || hal_display->conn->count_modes == 0) {
+        log_error("DRM connector has no usable modes");
+        drmModeFreeConnector(hal_display->conn);
         drmModeFreePlaneResources(hal_display->plane_res);
         drmModeFreeResources(hal_display->res);
         close(hal_display->fd);
@@ -503,7 +547,7 @@ int hal_display_init(hal_display_t *hal_display){
     }
 
     log_info("Connector Name: %s, %dx%d, Refresh Rate: %d",
-        hal_display->conn->modes[0].name, hal_display->conn->modes[0].vdisplay, hal_display->conn->modes[0].hdisplay,
+        hal_display->conn->modes[0].name, hal_display->conn->modes[0].hdisplay, hal_display->conn->modes[0].vdisplay,
         hal_display->conn->modes[0].vrefresh);
 
     if (hal_display_ensure_crtc_active(hal_display) < 0) {
@@ -585,6 +629,11 @@ static int hal_display_create_buffer_object(int fd,hal_buffer_t* bo,int width,in
         creq.height = height;
         creq.bpp = 32;
     }
+    else if(mode == HAL_DISPLAY_LAYER_MODE_C8){
+        creq.width = width;
+        creq.height = height;
+        creq.bpp = 8;
+    }
     else{
         log_error("invalid layer mode");
         return -1;
@@ -633,6 +682,9 @@ static int hal_display_create_buffer_object(int fd,hal_buffer_t* bo,int width,in
     }
     else if(mode == HAL_DISPLAY_LAYER_MODE_ARGB8888){
         ret = drmModeAddFB2(fd, width, height, DRM_FORMAT_ARGB8888, handles, pitches, offsets,&bo->fb_id, 0);
+    }
+    else if(mode == HAL_DISPLAY_LAYER_MODE_C8){
+        ret = drmModeAddFB2(fd, width, height, DRM_FORMAT_C8, handles, pitches, offsets,&bo->fb_id, 0);
     }
 
     if (ret) {
@@ -758,12 +810,17 @@ int hal_display_import_dmabuf_fb(hal_display_t *hal_display,int dmabuf_fd,int wi
     pitches[0] = pitches[1] = pitch;
     offsets[0] = 0;
     offsets[1] = uv_offset;
+#if EPASS_PLATFORM_F1C
     modifiers[0] = modifiers[1] = DRM_FORMAT_MOD_ALLWINNER_TILED;
-
     ret = drmModeAddFB2WithModifiers(hal_display->fd, width, height,
                                      DRM_FORMAT_NV12, handles, pitches,
                                      offsets, modifiers, fb_id,
                                      DRM_MODE_FB_MODIFIERS);
+#else
+    (void)modifiers;
+    ret = drmModeAddFB2(hal_display->fd, width, height, DRM_FORMAT_NV12,
+                        handles, pitches, offsets, fb_id, 0);
+#endif
     if(ret < 0){
         log_error("import dmabuf AddFB2 failed %s(%d)", strerror(errno), errno);
         struct drm_gem_close gc = { .handle = handle };
@@ -787,10 +844,18 @@ int hal_display_rm_fb(hal_display_t *hal_display,uint32_t fb_id,uint32_t gem_han
 }
 
 int hal_display_set_layer_geometry(hal_display_t *hal_display,int layer_id,int x,int y,int src_w,int src_h,int dst_w,int dst_h){
+    return hal_display_set_layer_geometry_rect(hal_display, layer_id, x, y,
+                                               0, 0, src_w, src_h,
+                                               dst_w, dst_h);
+}
+
+int hal_display_set_layer_geometry_rect(hal_display_t *hal_display,int layer_id,int x,int y,int src_x,int src_y,int src_w,int src_h,int dst_w,int dst_h){
     hal_display_layer_t* layer = &hal_display->layer[layer_id];
 
     layer->geo_x = (int16_t)x;
     layer->geo_y = (int16_t)y;
+    layer->geo_src_x = src_x;
+    layer->geo_src_y = src_y;
     layer->geo_src_w = src_w;
     layer->geo_src_h = src_h;
     layer->geo_dst_w = dst_w;
@@ -869,7 +934,9 @@ int hal_display_mount_layer_rect(hal_display_t *hal_display,int layer_id,int x,i
     drmModeAtomicFree(req);
 
     if (ret < 0)
-        log_error("mount atomic commit err %s(%d)", strerror(errno), errno);
+        log_error("mount atomic commit err %s(%d): layer=%d plane=%u crtc=%u fb=%u src=%dx%d dst=%dx%d at %d,%d",
+                  strerror(errno), errno, layer_id, plane_id, hal_display->crtc_id,
+                  buf->fb_id, src_w, src_h, dst_w, dst_h, x, y);
     return ret;
 }
 

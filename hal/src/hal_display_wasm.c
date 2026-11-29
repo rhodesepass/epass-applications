@@ -220,7 +220,9 @@ static int wasm_blit(hal_display_t *hal_display, int layer_id, int x, int y,
         c.style.visibility = '';
         var img = new ImageData(
             new Uint8ClampedArray(HEAPU8.buffer, $1, $2 * $3 * 4), $2, $3);
-        c.getContext('2d').putImageData(img, $4, $5);
+        var ctx = c.getContext('2d');
+        if ($4 || $5 || $2 < c.width || $3 < c.height) ctx.clearRect(0, 0, c.width, c.height);
+        ctx.putImageData(img, $4, $5);
     }, layer_id, staging, w, h, x, y);
     return 0;
 }

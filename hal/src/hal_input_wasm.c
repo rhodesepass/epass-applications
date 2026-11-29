@@ -22,11 +22,11 @@ static int head, tail;
 static int map_code(const char *code)
 {
     if(!strcmp(code, "Digit1") || !strcmp(code, "ArrowUp") ||
-       !strcmp(code, "ArrowLeft")) return HAL_KEY_1;
+       !strcmp(code, "ArrowLeft")) return HAL_KEY_UP;
     if(!strcmp(code, "Digit2") || !strcmp(code, "ArrowDown") ||
-       !strcmp(code, "ArrowRight")) return HAL_KEY_2;
-    if(!strcmp(code, "Digit3") || !strcmp(code, "Enter")) return HAL_KEY_3;
-    if(!strcmp(code, "Digit4") || !strcmp(code, "Escape")) return HAL_KEY_4;
+       !strcmp(code, "ArrowRight")) return HAL_KEY_DOWN;
+    if(!strcmp(code, "Digit3") || !strcmp(code, "Enter")) return HAL_KEY_CONFIRM;
+    if(!strcmp(code, "Digit4") || !strcmp(code, "Escape")) return HAL_KEY_CANCEL;
     return -1;
 }
 
@@ -74,4 +74,11 @@ bool hal_input_next_event(hal_input_t *in, hal_input_event_t *ev)
     *ev = queue[head];
     head = (head + 1) % WASM_EVENT_QUEUE;
     return true;
+}
+
+bool hal_input_next_touch(hal_input_t *in, hal_input_touch_event_t *ev)
+{
+    (void)in;
+    (void)ev;
+    return false;
 }
