@@ -41,7 +41,8 @@ static void draw_next_piece(game_framebuffer_t *fb, tetromino_t type)
                                12, 12, piece_colors[type]);
 }
 
-static void draw_game(game_framebuffer_t *fb, const tetris_game_t *game)
+static void draw_game(game_framebuffer_t *fb, const tetris_game_t *game,
+                      bool slider)
 {
     game_draw_fill(fb, 0xff09111f);
     game_draw_text(fb, 18, 18, "TETRIS", 4, 0xff64d8ff);
@@ -71,21 +72,21 @@ static void draw_game(game_framebuffer_t *fb, const tetris_game_t *game)
     game_draw_number(fb, 303, 174, game->level, 1, 0xffffffff);
     draw_next_piece(fb, game->next);
 
-    game_draw_text(fb, 248, 326, "KEY 1", 1, 0xff64d8ff);
+    game_draw_text(fb, 248, 326, slider ? "SWIPE UP" : "KEY 1", 1, 0xff64d8ff);
     game_draw_text(fb, 248, 338, "LEFT", 1, 0xffffffff);
-    game_draw_text(fb, 248, 358, "KEY 2", 1, 0xff64d8ff);
+    game_draw_text(fb, 248, 358, slider ? "SWIPE DOWN" : "KEY 2", 1, 0xff64d8ff);
     game_draw_text(fb, 248, 370, "RIGHT", 1, 0xffffffff);
-    game_draw_text(fb, 248, 390, "KEY 3", 1, 0xff64d8ff);
+    game_draw_text(fb, 248, 390, slider ? "TAP" : "KEY 3", 1, 0xff64d8ff);
     game_draw_text(fb, 248, 402, "ROTATE", 1, 0xffffffff);
-    game_draw_text(fb, 248, 414, "HOLD DROP", 1, 0xffffffff);
-    game_draw_text(fb, 248, 438, "KEY 4", 1, 0xff64d8ff);
+    if(!slider) game_draw_text(fb, 248, 414, "HOLD DROP", 1, 0xffffffff);
+    game_draw_text(fb, 248, 438, slider ? "HOLD" : "KEY 4", 1, 0xff64d8ff);
     game_draw_text(fb, 248, 450, "EXIT", 1, 0xffffffff);
 
     if(game->game_over) {
         game_draw_rect(fb, 38, 244, 180, 112, 0xee09111f);
         game_draw_rect(fb, 42, 248, 172, 104, 0xff263b57);
         game_draw_text(fb, 55, 270, "GAME OVER", 3, 0xffff6b76);
-        game_draw_text(fb, 62, 314, "KEY 3 RESTART", 1, 0xffffffff);
+        game_draw_text(fb, 62, 314, slider ? "TAP RESTART" : "KEY 3 RESTART", 1, 0xffffffff);
     }
 }
 
@@ -140,7 +141,7 @@ static bool tick(void *userdata)
     game_framebuffer_t framebuffer;
     if(!game_platform_acquire_frame(&app->platform, &framebuffer))
         return false;
-    draw_game(&framebuffer, &app->game);
+    draw_game(&framebuffer, &app->game, game_input_has_slider(&app->platform));
     if(!game_platform_present(&app->platform))
         return false;
     game_platform_idle(&app->platform, 8);

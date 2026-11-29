@@ -102,7 +102,7 @@ static void update_game(void)
     }
 }
 
-static void draw_game(game_framebuffer_t *fb)
+static void draw_game(game_framebuffer_t *fb, bool slider)
 {
     game_draw_fill(fb, 0xff87ceeb);
     for(int i = 0; i < MAX_PIPES; i++) {
@@ -119,7 +119,8 @@ static void draw_game(game_framebuffer_t *fb)
 
     if(state == STATE_START) {
         game_draw_text(fb, 72, 250, "FLAPPY BIRD", 4, 0xffffffff);
-        game_draw_text(fb, 57, 300, "KEY_3/KEY_1: JUMP", 2, 0xffffffff);
+        game_draw_text(fb, 57, 300, slider ? "TAP: JUMP" : "KEY_3/KEY_1: JUMP", 2, 0xffffffff);
+        if(slider) game_draw_text(fb, 57, 325, "SWIPE UP: JUMP", 2, 0xffffffff);
     } else if(state == STATE_PLAYING) {
         game_draw_text(fb, 10, 10, "SCORE:", 3, 0xffffffff);
         game_draw_number(fb, 118, 10, score, 3, 0xffffffff);
@@ -127,8 +128,10 @@ static void draw_game(game_framebuffer_t *fb)
         game_draw_text(fb, 72, 250, "GAME OVER", 4, 0xffffffff);
         game_draw_text(fb, 102, 300, "SCORE:", 3, 0xffffffff);
         game_draw_number(fb, 210, 300, score, 3, 0xffffffff);
-        game_draw_text(fb, 51, 350, "KEY_3: RESTART", 3, 0xffffffff);
+        game_draw_text(fb, 51, 350, slider ? "TAP: RESTART" : "KEY_3: RESTART", 3, 0xffffffff);
     }
+    if(state != STATE_PLAYING)
+        game_draw_text(fb, 57, 400, slider ? "HOLD: EXIT" : "KEY_4: EXIT", 2, 0xffffffff);
 }
 
 static bool tick(void *userdata)
@@ -145,7 +148,7 @@ static bool tick(void *userdata)
     update_game();
     game_framebuffer_t fb;
     if(!game_platform_acquire_frame(platform, &fb)) return false;
-    draw_game(&fb);
+    draw_game(&fb, game_input_has_slider(platform));
     return game_platform_present(platform);
 }
 

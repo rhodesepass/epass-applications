@@ -6,14 +6,18 @@ set -e
 cd "$(dirname "$0")/.."
 
 APP="${1:?用法: build_wasm_game.sh <app 目录名> [输出目录]}"
+if [ "$APP" = epniccc ]; then
+    echo "epniccc 只用设备上的硬件缩放/旋转和模组播放，不编 wasm" >&2
+    exit 1
+fi
 OUT="${2:-build-wasm/$APP}"
 GAME=applications/common/epass_game
 
-# 源码可能在 src/ 下(snake/tetris/2048), 也可能直接在 app 根(flappy/epniccc)
+# 源码可能在 src/ 下(snake/tetris/2048), 也可能直接在 app 根(flappy)
 SRC="applications/$APP/src"
 [ -d "$SRC" ] || SRC="applications/$APP"
 
-# 数据文件(如 epniccc 的 scene1.bin)嵌进 wasm 虚拟文件系统, 运行时路径不变
+# 数据文件嵌进 wasm 虚拟文件系统, 运行时路径不变
 EXTRA=""
 for f in applications/"$APP"/*.bin; do
     [ -e "$f" ] && EXTRA="$EXTRA --embed-file $f@$(basename "$f")"

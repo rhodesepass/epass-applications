@@ -165,7 +165,7 @@ void game_input_update(game_platform_t *platform)
     memset(impl->repeated, 0, sizeof(impl->repeated));
     uint64_t now = game_monotonic_ms();
     while(hal_input_next_event(&impl->input, &ev)) {
-        /* HAL_KEY_1..4 与 GAME_KEY_UP/DOWN/OK/BACK 同序。
+        /* HAL_KEY_UP/DOWN/CONFIRM/CANCEL 与 GAME_KEY_UP/DOWN/OK/BACK 同序。
          * 内核 autorepeat 不参与: 重复节奏由下面的帧级状态机自己掌控 */
         int key = (int)ev.key;
         if(ev.repeat) continue;
@@ -185,6 +185,12 @@ void game_input_update(game_platform_t *platform)
             } while(now >= impl->next_repeat[key]);
         }
     }
+}
+
+bool game_input_has_slider(const game_platform_t *platform)
+{
+    game_platform_impl_t *impl = get_impl(platform);
+    return impl && hal_input_has_slider(&impl->input);
 }
 
 void game_input_set_repeat(game_platform_t *platform, uint32_t delay_ms,

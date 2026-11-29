@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """把应用打成 app2share 商店包并生成 manifest.json。
 
-规约见 ../devman_web/public/app2share/README.md:
+规约见 ../../devman_web/public/app2share/README.md:
   apps/<name>_v<app_ver>.zip + previews/ + manifest.json
 
 来源两类:
@@ -12,7 +12,7 @@
   tools/publish_app2share.py [--build] [--out DIR] [--changelog APP=文本] [app ...]
 
 默认处理全部可发现的应用;产物写到 --out
-(默认 ../devman_web/public/app2share)。本仓库应用的 appconfig.json
+(默认 ../../devman_web/public/app2share/next)。本仓库应用的 appconfig.json
 始终用源码侧(保证 app_ver/uuid 与商店一致);第三方直接用 zip 内配置。
 --build 只对本仓库应用生效(调用 package_app.sh)。
 """
@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APPS_DIR = ROOT / "applications"
 THIRD_PARTY_DIR = ROOT / "third_party_app"
 DIST_DIR = ROOT / "dist"
-DEFAULT_OUT = ROOT.parent / "devman_web" / "public" / "app2share"
+DEFAULT_OUT = ROOT.parent.parent / "devman_web" / "public" / "app2share" / "next"
 
 TYPE_BADGE = {"fg": "前台", "bg": "后台", "fg_ext": "扩展启动"}
 

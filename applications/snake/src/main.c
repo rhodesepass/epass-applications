@@ -30,7 +30,8 @@ static void draw_centered(game_framebuffer_t *fb, int y, const char *text,
                    color);
 }
 
-static void draw_scene(game_framebuffer_t *fb, const snake_game_t *game)
+static void draw_scene(game_framebuffer_t *fb, const snake_game_t *game,
+                       bool slider)
 {
     const uint32_t background = 0xff07131au;
     const uint32_t panel = 0xff102630u;
@@ -67,20 +68,21 @@ static void draw_scene(game_framebuffer_t *fb, const snake_game_t *game)
         game_draw_rect(fb, 58, 276, 244, 88, 0xee07131au);
         if(game->state == SNAKE_STATE_READY) {
             draw_centered(fb, 292, "READY", 3, text);
-            draw_centered(fb, 330, "PRESS 3 TO START", 1, muted);
+            draw_centered(fb, 330, slider ? "TAP TO START" : "PRESS 3 TO START", 1, muted);
         } else if(game->state == SNAKE_STATE_PAUSED) {
             draw_centered(fb, 292, "PAUSED", 3, text);
-            draw_centered(fb, 330, "PRESS 3 TO RESUME", 1, muted);
+            draw_centered(fb, 330, slider ? "TAP TO RESUME" : "PRESS 3 TO RESUME", 1, muted);
         } else {
             draw_centered(fb, 286, game->won ? "YOU WIN" : "GAME OVER",
                           3, game->won ? head : food);
-            draw_centered(fb, 330, "PRESS 3 TO RESTART", 1, muted);
+            draw_centered(fb, 330, slider ? "TAP TO RESTART" : "PRESS 3 TO RESTART", 1, muted);
         }
     }
 
-    draw_centered(fb, 535, "1 TURN LEFT   2 TURN RIGHT", 1, text);
-    draw_centered(fb, 563, "3 START / PAUSE", 1, text);
-    draw_centered(fb, 591, "4 EXIT", 1, muted);
+    draw_centered(fb, 535, slider ? "SWIPE UP: LEFT   SWIPE DOWN: RIGHT"
+                                 : "1 TURN LEFT   2 TURN RIGHT", 1, text);
+    draw_centered(fb, 563, slider ? "TAP START / PAUSE" : "3 START / PAUSE", 1, text);
+    draw_centered(fb, 591, slider ? "HOLD EXIT" : "4 EXIT", 1, muted);
 }
 
 typedef struct {
@@ -128,7 +130,7 @@ static bool tick(void *userdata)
 
     if(!game_platform_acquire_frame(&app->platform, &framebuffer))
         return false;
-    draw_scene(&framebuffer, &app->game);
+    draw_scene(&framebuffer, &app->game, game_input_has_slider(&app->platform));
     return game_platform_present(&app->platform);
 }
 

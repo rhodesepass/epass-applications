@@ -66,6 +66,7 @@ void game_platform_idle(game_platform_t *platform, uint32_t ms);
 
 /* Drain nonblocking evdev input and update edge/repeat state once per tick. */
 void game_input_update(game_platform_t *platform);
+bool game_input_has_slider(const game_platform_t *platform);
 void game_input_set_repeat(game_platform_t *platform,
                            uint32_t delay_ms, uint32_t interval_ms);
 bool game_key_down(const game_platform_t *platform, game_key_t key);

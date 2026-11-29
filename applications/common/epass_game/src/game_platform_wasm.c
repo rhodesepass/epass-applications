@@ -185,6 +185,12 @@ void game_input_update(game_platform_t *platform)
     }
 }
 
+bool game_input_has_slider(const game_platform_t *platform)
+{
+    (void)platform;
+    return false;
+}
+
 void game_input_set_repeat(game_platform_t *platform, uint32_t delay_ms,
                            uint32_t interval_ms)
 {

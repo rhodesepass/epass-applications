@@ -71,7 +71,7 @@ static void draw_tile(game_framebuffer_t *fb, int x, int y, uint32_t value)
 }
 
 static void draw_screen(game_framebuffer_t *fb, const game_2048_t *game,
-                        game_2048_direction_t direction)
+                        game_2048_direction_t direction, bool slider)
 {
     const int board_x = 14;
     const int board_y = 132;
@@ -99,17 +99,17 @@ static void draw_screen(game_framebuffer_t *fb, const game_2048_t *game,
     if(game->won) {
         game_draw_rect(fb, 18, 480, 324, 70, 0xffedc22e);
         draw_centered(fb, 491, "YOU WIN!", 5, 0xffffffff);
-        draw_centered(fb, 532, "KEY 3: NEW GAME", 2, 0xffffffff);
+        draw_centered(fb, 532, slider ? "TAP: NEW GAME" : "KEY 3: NEW GAME", 2, 0xffffffff);
     } else if(!game_2048_can_move(game)) {
         game_draw_rect(fb, 18, 480, 324, 70, 0xff776e65);
         draw_centered(fb, 491, "NO MOVES", 5, 0xffffffff);
-        draw_centered(fb, 532, "KEY 3: NEW GAME", 2, 0xffffffff);
+        draw_centered(fb, 532, slider ? "TAP: NEW GAME" : "KEY 3: NEW GAME", 2, 0xffffffff);
     } else {
-        draw_centered(fb, 492, "KEY 1/2: SELECT", 2, 0xff776e65);
-        draw_centered(fb, 516, "KEY 3: MOVE", 2, 0xff776e65);
-        draw_centered(fb, 540, "HOLD KEY 3: NEW GAME", 2, 0xff776e65);
+        draw_centered(fb, 492, slider ? "SWIPE UP/DOWN: SELECT" : "KEY 1/2: SELECT", 2, 0xff776e65);
+        draw_centered(fb, 516, slider ? "TAP: MOVE" : "KEY 3: MOVE", 2, 0xff776e65);
+        if(!slider) draw_centered(fb, 540, "HOLD KEY 3: NEW GAME", 2, 0xff776e65);
     }
-    draw_centered(fb, 594, "KEY 4: EXIT", 2, 0xff776e65);
+    draw_centered(fb, 594, slider ? "HOLD: EXIT" : "KEY 4: EXIT", 2, 0xff776e65);
 }
 
 static bool render(game_platform_t *platform, const game_2048_t *game,
@@ -117,7 +117,7 @@ static bool render(game_platform_t *platform, const game_2048_t *game,
 {
     game_framebuffer_t framebuffer;
     if(!game_platform_acquire_frame(platform, &framebuffer)) return false;
-    draw_screen(&framebuffer, game, direction);
+    draw_screen(&framebuffer, game, direction, game_input_has_slider(platform));
     return game_platform_present(platform);
 }
 
@@ -126,6 +126,7 @@ typedef struct {
     game_2048_t game;
     game_2048_direction_t direction;
     bool dirty;
+    bool slider;
     bool ok_was_down;
     bool ok_consumed;
     uint64_t ok_started;
@@ -137,6 +138,11 @@ static bool tick(void *userdata)
 
     if(!running) return false;
     game_input_update(&app->platform);
+    bool slider = game_input_has_slider(&app->platform);
+    if(slider != app->slider) {
+        app->slider = slider;
+        app->dirty = true;
+    }
 
     if(game_key_pressed(&app->platform, GAME_KEY_BACK)) return false;
     if(game_key_pressed(&app->platform, GAME_KEY_UP)) {
@@ -150,8 +156,9 @@ static bool tick(void *userdata)
     }
 
     bool ok_down = game_key_down(&app->platform, GAME_KEY_OK);
+    bool ok_pressed = game_key_pressed(&app->platform, GAME_KEY_OK);
     bool terminal = app->game.won || !game_2048_can_move(&app->game);
-    if(game_key_pressed(&app->platform, GAME_KEY_OK)) {
+    if(ok_pressed) {
         app->ok_started = game_monotonic_ms();
         app->ok_consumed = false;
         if(terminal) {
@@ -166,7 +173,7 @@ static bool tick(void *userdata)
         app->ok_consumed = true;
         app->dirty = true;
     }
-    if(app->ok_was_down && !ok_down && !app->ok_consumed) {
+    if((app->ok_was_down || ok_pressed) && !ok_down && !app->ok_consumed) {
         if(game_2048_move(&app->game, app->direction)) app->dirty = true;
         app->ok_consumed = true;
     }

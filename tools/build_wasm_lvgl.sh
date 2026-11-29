@@ -78,14 +78,25 @@ sed 's/#define LV_USE_OS   LV_OS_PTHREAD/#define LV_USE_OS   LV_OS_NONE/' \
 # ASYNCIFY: 让 emscripten_sleep 真挂起 wasm 并让出主线程, hal_run/hal_idle
 # 的 wasm 后端因此能用与 epass 相同的阻塞式 while(含平台层逐步改 alpha 的
 # 阻塞式过渡)。代价是 wasm 体积变大, 预览场景可接受。
+INPUT_SRCS=hal/src/hal_input_wasm.c
+case "$APP" in
+    ebook_reader|image_viewer|quick_start|terminal)
+        INPUT_SRCS="hal/src/hal_input_slider_wasm.c hal/src/hal_input_gestures.c"
+        APP_SRCS="$APP_SRCS applications/common/media_ui/media_ui.c"
+        ;;
+esac
+if [ "$APP" = terminal ]; then
+    VTERM=applications/terminal/vendor/libvterm-0.3.3
+    APP_SRCS="$APP_SRCS $VTERM/src/*.c -I$VTERM/include applications/ebook_reader/src/port/platform.c -Iapplications/ebook_reader/src/port"
+fi
 emcc \
     $APP_SRCS \
     hal/src/hal_display_wasm.c \
-    hal/src/hal_input_wasm.c \
+    $INPUT_SRCS \
     hal/src/hal_run_wasm.c \
     hal/src/log.c \
     $(find "$LVGL/src" -name '*.c' -not -path '*/drivers/*') \
-    -I hal/include -I hal/src -I hal/wasm_compat \
+    -I applications/common/media_ui -I hal/include -I hal/src -I hal/wasm_compat \
     -I "$LVGL" -I "$(dirname "$LVGL")" \
     -I "applications/$APP/src" \
     -I "applications/$APP/src/port" \

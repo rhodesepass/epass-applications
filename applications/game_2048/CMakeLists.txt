@@ -30,6 +30,14 @@ target_link_libraries(game_2048_logic_tests PRIVATE game_2048_logic)
 enable_testing()
 add_test(NAME game_2048_merge_rules COMMAND game_2048_logic_tests)
 
+add_executable(game_2048_input_tests tests/test_input.c)
+target_compile_features(game_2048_input_tests PRIVATE c_std_11)
+target_compile_options(game_2048_input_tests PRIVATE -Wall -Wextra -Wpedantic)
+target_include_directories(game_2048_input_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../common/epass_game/include)
+target_link_libraries(game_2048_input_tests PRIVATE game_2048_logic)
+add_test(NAME game_2048_input_actions COMMAND game_2048_input_tests)
+
 if(NOT GAME_2048_LOGIC_ONLY)
     add_executable(${APPLICATION_NAME} src/main.c)
     target_compile_features(${APPLICATION_NAME} PRIVATE c_std_11)
