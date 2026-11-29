@@ -1,14 +1,20 @@
 set(APPLICATION_NAME system_maintenance)
 
 add_library(system_maintenance_core STATIC
-    src/system/boot_config.c
     src/system/boot_source.c
     src/system/factory_reset.c
     src/system/fido_store.c
-    src/system/overlay_registry.c
     src/system/sd_format.c
     src/system/system_info.c
 )
+if(EPASS_PLATFORM STREQUAL "d1s")
+    target_sources(system_maintenance_core PRIVATE src/system/boot_info_eprv.c)
+    target_compile_definitions(system_maintenance_core PUBLIC SYSTEM_MAINTENANCE_EPRV)
+else()
+    target_sources(system_maintenance_core PRIVATE
+        src/system/boot_config.c
+        src/system/overlay_registry.c)
+endif()
 target_compile_features(system_maintenance_core PUBLIC c_std_11)
 target_include_directories(system_maintenance_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/system)

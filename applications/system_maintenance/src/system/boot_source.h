@@ -5,9 +5,8 @@
 #include <stddef.h>
 
 /*
- * 启动来源判据（与固件约定一致）：
- *   /proc/cmdline 含 root=/dev/mmcblk0p2  → SD 启动
- *   否则                                   → NAND 启动
+ * eprv 仅识别固件的 root=ubi0:rootfs。F1C 以 root=/dev/mmcblk0p2
+ * 区分 SD 启动，其余按 NAND 启动处理。
  */
 typedef enum {
     BOOT_SOURCE_UNKNOWN = 0,

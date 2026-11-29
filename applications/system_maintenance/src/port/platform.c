@@ -65,10 +65,10 @@ maintenance_key_t maintenance_platform_read_key(maintenance_platform_t *platform
     while(hal_input_next_event(&platform->input, &ev)) {
         if(!ev.pressed) continue;
         switch(ev.key) {
-        case HAL_KEY_1: return MAINTENANCE_KEY_PREV;
-        case HAL_KEY_2: return MAINTENANCE_KEY_NEXT;
-        case HAL_KEY_3: return MAINTENANCE_KEY_ENTER;
-        case HAL_KEY_4: return MAINTENANCE_KEY_BACK;
+        case HAL_KEY_UP: return MAINTENANCE_KEY_PREV;
+        case HAL_KEY_DOWN: return MAINTENANCE_KEY_NEXT;
+        case HAL_KEY_CONFIRM: return MAINTENANCE_KEY_ENTER;
+        case HAL_KEY_CANCEL: return MAINTENANCE_KEY_BACK;
         default: break;
         }
     }

@@ -8,7 +8,15 @@
 #include <string.h>
 #include <unistd.h>
 
-#define SD_ROOT_TOKEN "root=/dev/mmcblk0p2"
+#ifdef SYSTEM_MAINTENANCE_EPRV
+#define ROOT_TOKEN "root=ubi0:rootfs"
+#define MATCHED_SOURCE BOOT_SOURCE_NAND
+#define FALLBACK_SOURCE BOOT_SOURCE_UNKNOWN
+#else
+#define ROOT_TOKEN "root=/dev/mmcblk0p2"
+#define MATCHED_SOURCE BOOT_SOURCE_SD
+#define FALLBACK_SOURCE BOOT_SOURCE_NAND
+#endif
 
 boot_source_t boot_source_from_cmdline(const char *cmdline)
 {
@@ -30,13 +38,13 @@ boot_source_t boot_source_from_cmdline(const char *cmdline)
         while (*end != '\0' && *end != ' ' && *end != '\t' && *end != '\n') {
             ++end;
         }
-        if ((size_t)(end - cursor) == sizeof(SD_ROOT_TOKEN) - 1U &&
-            strncmp(cursor, SD_ROOT_TOKEN, sizeof(SD_ROOT_TOKEN) - 1U) == 0) {
-            return BOOT_SOURCE_SD;
+        if ((size_t)(end - cursor) == sizeof(ROOT_TOKEN) - 1U &&
+            strncmp(cursor, ROOT_TOKEN, sizeof(ROOT_TOKEN) - 1U) == 0) {
+            return MATCHED_SOURCE;
         }
         cursor = end;
     }
-    return BOOT_SOURCE_NAND;
+    return FALLBACK_SOURCE;
 }
 
 bool boot_source_path_is_on_sd(const char *path)

@@ -1,10 +1,14 @@
 #include "ui.h"
 
+#ifdef SYSTEM_MAINTENANCE_EPRV
+#include "../system/boot_info_eprv.h"
+#else
 #include "../system/boot_config.h"
+#include "../system/overlay_registry.h"
+#endif
 #include "../system/boot_source.h"
 #include "../system/factory_reset.h"
 #include "../system/fido_store.h"
-#include "../system/overlay_registry.h"
 #include "../system/sd_format.h"
 #include "../system/system_info.h"
 
@@ -23,9 +27,11 @@
 
 typedef enum {
     VIEW_MAIN = 0,
+#ifndef SYSTEM_MAINTENANCE_EPRV
     VIEW_OVERLAYS,
-    VIEW_BOOT_CONFIG,
     VIEW_SAVE_CONFIRM,
+#endif
+    VIEW_BOOT_CONFIG,
     VIEW_FORMAT_CONFIRM,
     VIEW_FORMAT_PROGRESS,
     VIEW_FACTORY_RESET_CONFIRM,
@@ -48,6 +54,11 @@ struct maintenance_ui {
     lv_obj_t *title;
     lv_obj_t *body;
     lv_obj_t *status;
+    char status_hint[512];
+    lv_timer_t *hint_timer;
+    bool hint_slider;
+    lv_obj_t *hint_buttons[2];
+    const char *button_hints[2];
 
     lv_obj_t *list;
     lv_obj_t *list_buttons[UI_MAX_LIST_ITEMS];
@@ -62,7 +73,16 @@ struct maintenance_ui {
     lv_style_t style_item;
     lv_style_t style_item_focused;
 
+#ifdef SYSTEM_MAINTENANCE_EPRV
+    boot_info_eprv_t boot_info;
+#else
     boot_config_t *config;
+    overlay_category_t category;
+    int overlay_index;
+    bool config_loaded;
+    bool dirty;
+    char load_error[256];
+#endif
     sd_format_t formatter;
     factory_reset_t factory_reset;
     system_info_t sysinfo;
@@ -73,20 +93,97 @@ struct maintenance_ui {
     int fido_menu_index;
     view_t view;
     view_t message_return;
-    overlay_category_t category;
     int main_index;
-    int overlay_index;
-    bool config_loaded;
-    bool dirty;
     bool should_exit;
-    char load_error[256];
 };
 
-static const char *const MAIN_ITEMS[] = {
-    "接口 Overlay", "扩展 Overlay", "查看启动配置", "保存并应用",
-    "FIDO 令牌", "格式化数据盘", "恢复出厂设置", "重启系统", "退出"
+enum {
+#ifndef SYSTEM_MAINTENANCE_EPRV
+    MAIN_INTERFACE,
+    MAIN_EXTENSION,
+#endif
+    MAIN_BOOT_INFO,
+#ifndef SYSTEM_MAINTENANCE_EPRV
+    MAIN_SAVE,
+#endif
+    MAIN_FIDO,
+    MAIN_FORMAT,
+    MAIN_FACTORY_RESET,
+    MAIN_REBOOT,
+    MAIN_EXIT,
+    MAIN_ITEM_COUNT
 };
-#define MAIN_ITEM_COUNT ((int)(sizeof(MAIN_ITEMS) / sizeof(MAIN_ITEMS[0])))
+
+static const char *const MAIN_ITEMS[MAIN_ITEM_COUNT] = {
+#ifndef SYSTEM_MAINTENANCE_EPRV
+    [MAIN_INTERFACE] = "接口 Overlay",
+    [MAIN_EXTENSION] = "扩展 Overlay",
+    [MAIN_BOOT_INFO] = "查看启动配置",
+    [MAIN_SAVE] = "保存并应用",
+#else
+    [MAIN_BOOT_INFO] = "查看启动信息",
+#endif
+    [MAIN_FIDO] = "FIDO 令牌",
+    [MAIN_FORMAT] = "格式化数据盘",
+    [MAIN_FACTORY_RESET] = "恢复出厂设置",
+    [MAIN_REBOOT] = "重启系统",
+    [MAIN_EXIT] = "退出"
+};
+
+static void set_hint_label(maintenance_ui_t *ui, lv_obj_t *label, const char *text)
+{
+    static const char *const keys[] = {"KEY1/2", "KEY3/4", "KEY3", "KEY4"};
+    static const char *const gestures[] = {"上下滑动", "轻触/长按", "轻触", "长按"};
+    char translated[768];
+    size_t used = 0;
+    if (!hal_input_has_slider(&ui->platform->input)) {
+        lv_label_set_text(label, text);
+        return;
+    }
+    while (*text && used + 1 < sizeof(translated)) {
+        size_t i;
+        for (i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
+            if (strncmp(text, keys[i], strlen(keys[i])) == 0) {
+                size_t length = strlen(gestures[i]);
+                if (used + length >= sizeof(translated)) goto done;
+                memcpy(translated + used, gestures[i], length);
+                used += length;
+                text += strlen(keys[i]);
+                break;
+            }
+        }
+        if (i == sizeof(keys) / sizeof(keys[0])) translated[used++] = *text++;
+    }
+done:
+    translated[used] = '\0';
+    lv_label_set_text(label, translated);
+}
+
+static void set_status_hint(maintenance_ui_t *ui, const char *text)
+{
+    snprintf(ui->status_hint, sizeof(ui->status_hint), "%s", text);
+    set_hint_label(ui, ui->status, ui->status_hint);
+}
+
+static void add_hint_button(maintenance_ui_t *ui, const char *text, unsigned index)
+{
+    lv_obj_t *button = lv_msgbox_add_footer_button(ui->msgbox, text);
+    ui->hint_buttons[index] = lv_obj_get_child(button, 0);
+    ui->button_hints[index] = text;
+    set_hint_label(ui, ui->hint_buttons[index], text);
+}
+
+static void refresh_input_hints(lv_timer_t *timer)
+{
+    maintenance_ui_t *ui = lv_timer_get_user_data(timer);
+    bool slider = hal_input_has_slider(&ui->platform->input);
+    if (slider == ui->hint_slider) return;
+    ui->hint_slider = slider;
+    if (ui->status_hint[0]) set_hint_label(ui, ui->status, ui->status_hint);
+    for (unsigned i = 0; i < 2; ++i)
+        if (ui->hint_buttons[i])
+            set_hint_label(ui, ui->hint_buttons[i], ui->button_hints[i]);
+}
 
 static int scaled(const maintenance_ui_t *ui, int value)
 {
@@ -98,7 +195,7 @@ static void set_chrome(maintenance_ui_t *ui, const char *title,
                        const char *status)
 {
     lv_label_set_text(ui->title, title);
-    lv_label_set_text(ui->status, status);
+    set_status_hint(ui, status);
 }
 
 static void close_msgbox(maintenance_ui_t *ui)
@@ -106,6 +203,7 @@ static void close_msgbox(maintenance_ui_t *ui)
     if (ui->msgbox != NULL) {
         lv_msgbox_close(ui->msgbox);
         ui->msgbox = NULL;
+        memset(ui->hint_buttons, 0, sizeof(ui->hint_buttons));
     }
 }
 
@@ -144,8 +242,8 @@ static lv_obj_t *open_msgbox(maintenance_ui_t *ui, const char *title,
     lv_obj_set_width(box, ui->platform->width - scaled(ui, 32));
     lv_msgbox_add_title(box, title);
     lv_msgbox_add_text(box, text);
-    if (ok_label != NULL) lv_msgbox_add_footer_button(box, ok_label);
-    if (cancel_label != NULL) lv_msgbox_add_footer_button(box, cancel_label);
+    if (ok_label != NULL) add_hint_button(ui, ok_label, 0);
+    if (cancel_label != NULL) add_hint_button(ui, cancel_label, 1);
     fit_msgbox_chrome(ui, box);
     return box;
 }
@@ -189,6 +287,7 @@ static void select_list_item(maintenance_ui_t *ui, int index)
     }
 }
 
+#ifndef SYSTEM_MAINTENANCE_EPRV
 static bool token_enabled(const maintenance_ui_t *ui,
                           const overlay_registry_item_t *item)
 {
@@ -287,6 +386,7 @@ static const overlay_registry_item_t *category_item(
     }
     return NULL;
 }
+#endif
 
 static void render_main(maintenance_ui_t *ui)
 {
@@ -295,11 +395,16 @@ static void render_main(maintenance_ui_t *ui)
     lv_obj_t *info;
     clear_body(ui);
 
+#ifdef SYSTEM_MAINTENANCE_EPRV
+    const char *hardware = ui->boot_info.model;
+#else
+    const char *hardware = ui->config->device_rev;
+#endif
     snprintf(info_text, sizeof(info_text),
              "系统版本：%s\nBuildroot：%s\n硬件版本：%s\n启动方式：%s",
              ui->sysinfo.version[0] ? ui->sysinfo.version : "未知",
              ui->sysinfo.buildroot[0] ? ui->sysinfo.buildroot : "未知",
-             ui->config->device_rev[0] ? ui->config->device_rev : "未知",
+             hardware[0] ? hardware : "未知",
              ui->boot_source == BOOT_SOURCE_NAND ? "NAND"
                  : ui->boot_source == BOOT_SOURCE_SD ? "SD 卡" : "未知");
     lv_obj_set_flex_flow(ui->body, LV_FLEX_FLOW_COLUMN);
@@ -317,7 +422,8 @@ static void render_main(maintenance_ui_t *ui)
         char text[192];
         const char *suffix = "";
         bool enabled = true;
-        if (i == 3) {
+#ifndef SYSTEM_MAINTENANCE_EPRV
+        if (i == MAIN_SAVE) {
             if (!ui->config_loaded || !boot_config_can_write(ui->config)) {
                 suffix = "（不可用）";
                 enabled = false;
@@ -325,11 +431,12 @@ static void render_main(maintenance_ui_t *ui)
                 suffix = "（有更改）";
             }
         }
-        if (i == 5 && !sd_format_capable(&ui->formatter)) {
+#endif
+        if (i == MAIN_FORMAT && !sd_format_capable(&ui->formatter)) {
             suffix = "（不可用）";
             enabled = false;
         }
-        if (i == 6 && !factory_reset_capable(&ui->factory_reset)) {
+        if (i == MAIN_FACTORY_RESET && !factory_reset_capable(&ui->factory_reset)) {
             suffix = "（不可用）";
             enabled = false;
         }
@@ -341,6 +448,7 @@ static void render_main(maintenance_ui_t *ui)
     ui->view = VIEW_MAIN;
 }
 
+#ifndef SYSTEM_MAINTENANCE_EPRV
 static void render_overlays(maintenance_ui_t *ui)
 {
     const char *title = ui->category == OVERLAY_CATEGORY_INTERFACE
@@ -372,14 +480,21 @@ static void render_overlays(maintenance_ui_t *ui)
                    : boot_config_write_reason(ui->config));
     ui->view = VIEW_OVERLAYS;
 }
+#endif
 
 static void render_boot_config(maintenance_ui_t *ui)
 {
+    lv_obj_t *label;
+#ifdef SYSTEM_MAINTENANCE_EPRV
+    char text[sizeof(ui->boot_info) + 128];
+    snprintf(text, sizeof(text), "硬件型号：%s\n\n当前内核启动参数：\n%s",
+             ui->boot_info.model[0] ? ui->boot_info.model : "未知",
+             ui->boot_info.cmdline[0] ? ui->boot_info.cmdline : "无法读取");
+#else
     char text[2300];
     const char *extracmd = boot_config_get(ui->config, "extracmd");
     const char *interfaces = boot_config_get(ui->config, "interface");
     const char *extensions = boot_config_get(ui->config, "ext");
-    lv_obj_t *label;
     snprintf(text, sizeof(text),
              "设备版本：%s\n屏幕：%s\n接口：%s\n扩展：%s\n\n"
              "写入后端：%s（%s）\n%s\n\nextracmd（追加到 cmdline 末尾）:\n%s",
@@ -389,12 +504,13 @@ static void render_boot_config(maintenance_ui_t *ui)
              boot_config_backend_name(boot_config_backend(ui->config)),
              boot_config_can_write(ui->config) ? "可用" : "不可用",
              boot_config_write_reason(ui->config), extracmd ? extracmd : "");
+#endif
     clear_body(ui);
     label = lv_label_create(ui->body);
     lv_obj_set_width(label, lv_pct(100));
     lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
     lv_label_set_text(label, text);
-    set_chrome(ui, "启动配置", "KEY1/2 滚动  KEY4 返回");
+    set_chrome(ui, MAIN_ITEMS[MAIN_BOOT_INFO], "KEY1/2 滚动  KEY4 返回");
     ui->view = VIEW_BOOT_CONFIG;
 }
 
@@ -403,7 +519,7 @@ static void show_message(maintenance_ui_t *ui, const char *title,
 {
     ui->message_return = return_to;
     open_msgbox(ui, title, message, "返回 (KEY3/4)", NULL);
-    lv_label_set_text(ui->status, "KEY3/4 返回");
+    set_status_hint(ui, "KEY3/4 返回");
     ui->view = VIEW_MESSAGE;
 }
 
@@ -467,7 +583,7 @@ static void update_format_progress(maintenance_ui_t *ui)
                           : (ui->formatter.destructive
                                  ? "正在写入分区，请勿关机或拔卡。"
                                  : "正在准备。"));
-    lv_label_set_text(ui->status,
+    set_status_hint(ui,
                       sd_format_finished(&ui->formatter)
                           ? "KEY3/4 返回"
                           : (ui->formatter.destructive
@@ -515,7 +631,7 @@ static void render_fido_list(maintenance_ui_t *ui)
         lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
         lv_label_set_text(label, "没有 FIDO 密钥。\n\n"
                                  "在 FIDO 模式下注册的通行密钥会保存在\n"
-                                 "/root/.fido 目录。");
+                                 "/root/.epass/.fido 目录。");
         set_chrome(ui, "FIDO 密钥", "KEY4 返回");
         ui->view = VIEW_FIDO_LIST;
         return;
@@ -590,8 +706,13 @@ static void render_fido_detail(maintenance_ui_t *ui)
 static void return_from_modal(maintenance_ui_t *ui)
 {
     close_msgbox(ui);
-    if (ui->message_return == VIEW_OVERLAYS) render_overlays(ui);
-    else if (ui->message_return == VIEW_FIDO_MENU) render_fido_menu(ui);
+#ifndef SYSTEM_MAINTENANCE_EPRV
+    if (ui->message_return == VIEW_OVERLAYS) {
+        render_overlays(ui);
+        return;
+    }
+#endif
+    if (ui->message_return == VIEW_FIDO_MENU) render_fido_menu(ui);
     else if (ui->message_return == VIEW_FIDO_LIST) render_fido_list(ui);
     else render_main(ui);
 }
@@ -600,29 +721,26 @@ static void open_confirm(maintenance_ui_t *ui, const char *title,
                          const char *text, view_t view)
 {
     open_msgbox(ui, title, text, "确认 (KEY3)", "取消 (KEY4)");
-    lv_label_set_text(ui->status, "KEY3 确认  KEY4 取消");
+    set_status_hint(ui, "KEY3 确认  KEY4 取消");
     ui->view = view;
 }
 
 static void activate_main(maintenance_ui_t *ui)
 {
     switch(ui->main_index) {
-    case 0:
-    case 1:
+#ifndef SYSTEM_MAINTENANCE_EPRV
+    case MAIN_INTERFACE:
+    case MAIN_EXTENSION:
         if(!ui->config_loaded) {
             show_message(ui, "无法读取配置", ui->load_error, VIEW_MAIN);
             return;
         }
-        ui->category = ui->main_index == 0
+        ui->category = ui->main_index == MAIN_INTERFACE
             ? OVERLAY_CATEGORY_INTERFACE : OVERLAY_CATEGORY_EXTENSION;
         ui->overlay_index = 0;
         render_overlays(ui);
         break;
-    case 2:
-        if(ui->config_loaded) render_boot_config(ui);
-        else show_message(ui, "无法读取配置", ui->load_error, VIEW_MAIN);
-        break;
-    case 3:
+    case MAIN_SAVE:
         if(!ui->config_loaded || !boot_config_can_write(ui->config)) {
             show_message(ui, "无法保存",
                          ui->config_loaded ? boot_config_write_reason(ui->config)
@@ -640,32 +758,45 @@ static void activate_main(maintenance_ui_t *ui)
                          VIEW_SAVE_CONFIRM);
         }
         break;
-    case 4:
+#endif
+    case MAIN_BOOT_INFO:
+#ifdef SYSTEM_MAINTENANCE_EPRV
+        render_boot_config(ui);
+#else
+        if(ui->config_loaded) render_boot_config(ui);
+        else show_message(ui, "无法读取配置", ui->load_error, VIEW_MAIN);
+#endif
+        break;
+    case MAIN_FIDO:
         ui->fido_menu_index = 0;
         ui->fido_index = 0;
         fido_reload(ui);
         render_fido_menu(ui);
         break;
-    case 5:
+    case MAIN_FORMAT:
         if(!sd_format_capable(&ui->formatter)) {
             show_message(ui, "无法格式化",
                          sd_format_capability_reason(&ui->formatter), VIEW_MAIN);
-        } else if(sd_format_mode(&ui->formatter) == SD_FORMAT_MODE_FULL_CARD) {
+        } else {
+#ifndef SYSTEM_MAINTENANCE_EPRV
+            if(sd_format_mode(&ui->formatter) == SD_FORMAT_MODE_DATA_PARTITION) {
+                open_confirm(ui, "危险操作",
+                             "当前为 SD 启动。\n\n"
+                             "将清空数据分区 mmcblk0p4\n"
+                             "并重新格式化为 FAT。\n"
+                             "系统分区不受影响。",
+                             VIEW_FORMAT_CONFIRM);
+                break;
+            }
+#endif
             open_confirm(ui, "危险操作",
                          "当前为 NAND 启动。\n\n"
                          "将删除 SD 卡全部数据，并把整张卡\n"
                          "重建为单个 FAT32 分区。",
                          VIEW_FORMAT_CONFIRM);
-        } else {
-            open_confirm(ui, "危险操作",
-                         "当前为 SD 启动。\n\n"
-                         "将清空数据分区 mmcblk0p4\n"
-                         "并重新格式化为 FAT。\n"
-                         "系统分区不受影响。",
-                         VIEW_FORMAT_CONFIRM);
         }
         break;
-    case 6:
+    case MAIN_FACTORY_RESET:
         if(!factory_reset_capable(&ui->factory_reset)) {
             show_message(ui, "无法恢复出厂",
                          factory_reset_reason(&ui->factory_reset), VIEW_MAIN);
@@ -680,13 +811,15 @@ static void activate_main(maintenance_ui_t *ui)
                          VIEW_FACTORY_RESET_CONFIRM);
         }
         break;
-    case 7:
+    case MAIN_REBOOT:
         open_confirm(ui, "确认重启", "确定立即重启系统？", VIEW_REBOOT_CONFIRM);
         break;
-    default:
+    case MAIN_EXIT:
         open_confirm(ui, "确认退出",
-                     ui->dirty ? "尚有未保存的更改，确定退出？"
-                               : "确定退出系统维护？",
+#ifndef SYSTEM_MAINTENANCE_EPRV
+                     ui->dirty ? "尚有未保存的更改，确定退出？" :
+#endif
+                     "确定退出系统维护？",
                      VIEW_EXIT_CONFIRM);
         break;
     }
@@ -698,15 +831,19 @@ maintenance_ui_t *maintenance_ui_create(maintenance_platform_t *platform)
     char font_path[512];
     int margin, status_h, title_h;
     if(!ui) return NULL;
+    ui->platform = platform;
+#ifdef SYSTEM_MAINTENANCE_EPRV
+    boot_info_eprv_load(&ui->boot_info);
+#else
     ui->config = calloc(1U, sizeof(*ui->config));
     if(!ui->config) {
         free(ui);
         return NULL;
     }
-    ui->platform = platform;
     boot_config_init(ui->config);
     ui->config_loaded =
         boot_config_load(ui->config, ui->load_error, sizeof(ui->load_error)) == 0;
+#endif
     sd_format_init(&ui->formatter);
     (void)sd_format_preflight(&ui->formatter);
     factory_reset_probe(&ui->factory_reset);
@@ -726,7 +863,9 @@ maintenance_ui_t *maintenance_ui_create(maintenance_platform_t *platform)
         LV_FREETYPE_FONT_RENDER_MODE_BITMAP, (uint32_t)scaled(ui, 20),
         LV_FREETYPE_FONT_STYLE_NORMAL);
     if(!ui->font) {
+#ifndef SYSTEM_MAINTENANCE_EPRV
         free(ui->config);
+#endif
         free(ui);
         return NULL;
     }
@@ -774,6 +913,8 @@ maintenance_ui_t *maintenance_ui_create(maintenance_platform_t *platform)
     lv_obj_set_style_bg_opa(ui->status, LV_OPA_COVER, 0);
 
     render_main(ui);
+    ui->hint_slider = hal_input_has_slider(&platform->input);
+    ui->hint_timer = lv_timer_create(refresh_input_hints, 200, ui);
     return ui;
 }
 
@@ -791,10 +932,11 @@ void maintenance_ui_handle_key(maintenance_ui_t *ui, maintenance_key_t key)
         } else if(key == MAINTENANCE_KEY_ENTER) {
             activate_main(ui);
         } else if(key == MAINTENANCE_KEY_BACK) {
-            ui->main_index = MAIN_ITEM_COUNT - 1;
+            ui->main_index = MAIN_EXIT;
             select_list_item(ui, ui->main_index);
             activate_main(ui);
         }
+#ifndef SYSTEM_MAINTENANCE_EPRV
     } else if(ui->view == VIEW_OVERLAYS) {
         int count = (int)category_count(ui->category);
         if(key == MAINTENANCE_KEY_PREV) {
@@ -827,6 +969,7 @@ void maintenance_ui_handle_key(maintenance_ui_t *ui, maintenance_key_t key)
             /* 级联启用/冲突禁用可能改动多项，整页重建最保险 */
             render_overlays(ui);
         }
+#endif
     } else if(ui->view == VIEW_BOOT_CONFIG) {
         if(key == MAINTENANCE_KEY_PREV)
             lv_obj_scroll_by_bounded(ui->body, 0, scaled(ui, 120), LV_ANIM_OFF);
@@ -834,6 +977,7 @@ void maintenance_ui_handle_key(maintenance_ui_t *ui, maintenance_key_t key)
             lv_obj_scroll_by_bounded(ui->body, 0, -scaled(ui, 120), LV_ANIM_OFF);
         else if(key == MAINTENANCE_KEY_BACK || key == MAINTENANCE_KEY_ENTER)
             render_main(ui);
+#ifndef SYSTEM_MAINTENANCE_EPRV
     } else if(ui->view == VIEW_SAVE_CONFIRM) {
         if(key == MAINTENANCE_KEY_BACK) {
             close_msgbox(ui);
@@ -849,6 +993,7 @@ void maintenance_ui_handle_key(maintenance_ui_t *ui, maintenance_key_t key)
                 show_message(ui, "保存失败", error, VIEW_MAIN);
             }
         }
+#endif
     } else if(ui->view == VIEW_FORMAT_CONFIRM) {
         if(key == MAINTENANCE_KEY_BACK) {
             close_msgbox(ui);
@@ -1043,11 +1188,19 @@ bool maintenance_ui_should_exit(const maintenance_ui_t *ui)
 void maintenance_ui_destroy(maintenance_ui_t *ui)
 {
     if(!ui) return;
+    if (ui->hint_timer) lv_timer_delete(ui->hint_timer);
     close_msgbox(ui);
+    lv_obj_delete(ui->body);
+    lv_obj_delete(ui->title);
+    lv_obj_delete(ui->status);
+    lv_obj_remove_local_style_prop(lv_screen_active(), LV_STYLE_TEXT_FONT, 0);
+    lv_obj_remove_local_style_prop(lv_layer_top(), LV_STYLE_TEXT_FONT, 0);
     lv_style_reset(&ui->style_item);
     lv_style_reset(&ui->style_item_focused);
     if(ui->font) lv_freetype_font_delete(ui->font);
     free(ui->fido_keys);
+#ifndef SYSTEM_MAINTENANCE_EPRV
     free(ui->config);
+#endif
     free(ui);
 }

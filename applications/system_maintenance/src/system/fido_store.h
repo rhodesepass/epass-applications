@@ -8,14 +8,14 @@
 /*
  * FIDO resident 凭据维护。
  * 存储与 fido_authn / usb_aio_handler 的 storage.c 完全一致：
- * /root/.fido 下每个凭据一个文件，文件名 = credential ID 的 64 位小写 hex，
+ * /root/.epass/.fido 下每个凭据一个文件，文件名 = credential ID 的 64 位小写 hex，
  * 文件布局（小端）：
  *   u32 magic "FID1" | u8 version=1 | u8 flags | u32 sign_count
  *   priv[32] | rp_id_hash[32]
  *   u8 rp_id_len | rp_id | u8 user_name_len | user_name | u8 user_id_len | user_id
  */
 
-#define FIDO_STORE_DIR "/root/.fido"
+#define FIDO_STORE_DIR "/root/.epass/.fido"
 #define FIDO_STORE_TAR_PATH "/sd/fido_keys.tar"
 #define FIDO_STORE_STAGING_DIR "/tmp/fido_import"
 

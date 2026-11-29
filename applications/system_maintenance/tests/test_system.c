@@ -15,9 +15,15 @@
 
 static void test_boot_source(void)
 {
-    /* 判据：cmdline 含 root=/dev/mmcblk0p2 → SD，否则 NAND */
     assert(boot_source_from_cmdline("quiet root=ubi0:rootfs rw") ==
            BOOT_SOURCE_NAND);
+#ifdef SYSTEM_MAINTENANCE_EPRV
+    assert(boot_source_from_cmdline("root=/dev/mmcblk0p2 rootwait") ==
+           BOOT_SOURCE_UNKNOWN);
+    assert(boot_source_from_cmdline("root=ubi0:rootfs_data") ==
+           BOOT_SOURCE_UNKNOWN);
+    assert(boot_source_from_cmdline("") == BOOT_SOURCE_UNKNOWN);
+#else
     assert(boot_source_from_cmdline("root=/dev/mmcblk0p2 rootwait") ==
            BOOT_SOURCE_SD);
     assert(boot_source_from_cmdline("quiet root=/dev/mmcblk0p2\n") ==
@@ -26,12 +32,14 @@ static void test_boot_source(void)
            BOOT_SOURCE_NAND);
     assert(boot_source_from_cmdline("root=/dev/sda1") == BOOT_SOURCE_NAND);
     assert(boot_source_from_cmdline("") == BOOT_SOURCE_NAND);
+#endif
     assert(boot_source_from_cmdline(NULL) == BOOT_SOURCE_UNKNOWN);
     assert(boot_source_path_is_on_sd("/sd/app/maintenance"));
     assert(boot_source_path_is_on_sd("/sd"));
     assert(!boot_source_path_is_on_sd("/sdcard/app"));
 }
 
+#ifndef SYSTEM_MAINTENANCE_EPRV
 static void test_boot_config(void)
 {
     static const unsigned char data[] =
@@ -145,6 +153,8 @@ static void test_board_p01(void)
         assert(overlay_registry_available(item, "p0.1") == expected);
     }
 }
+
+#endif
 
 static void test_format_safety_helpers(void)
 {
@@ -433,9 +443,11 @@ int main(void)
     test_boot_source();
     test_system_info();
     test_fido_store();
+#ifndef SYSTEM_MAINTENANCE_EPRV
     test_boot_config();
     test_registry();
     test_board_p01();
+#endif
     test_format_safety_helpers();
     test_factory_reset();
     puts("system maintenance backend tests passed");
