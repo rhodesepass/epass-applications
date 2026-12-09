@@ -23,3 +23,7 @@ install(FILES media_ui/media_ui.h ../../hal/include/hal_input.h
   ../../hal/include/hal_display.h ../../hal/include/spsc_queue.h
   DESTINATION include/epass-app-common COMPONENT app_common)
 install(FILES epass-app-common.pc DESTINATION lib/pkgconfig COMPONENT app_common)
+
+if(EPASS_PLATFORM STREQUAL "d1s")
+  add_subdirectory(epnetwork)
+endif()

@@ -1,0 +1,8 @@
+prefix=/usr
+libdir=${prefix}/lib
+
+Name: epnetwork-ui
+Description: ePass LVGL Wi-Fi settings
+Version: 1
+Requires: epnetwork epass-app-common
+Libs: -L${libdir} -lepnetwork_ui -pthread
