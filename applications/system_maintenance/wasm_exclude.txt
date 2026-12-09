@@ -1,2 +1,0 @@
-src/system/sd_format.c
-src/system/boot_info_eprv.c

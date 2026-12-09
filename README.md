@@ -1,12 +1,5 @@
 # 电子通行证 系统附加程序。
 
-## 系统维护
-
-Buildroot 使用 `-DEPASS_PLATFORM=d1s` 选择 eprv 版系统维护，安装入口为
-`/app/system_maintenance/system_maintenance`。启动信息读取当前设备树型号和内核启动参数。
-eprv 版移除了接口与扩展 Overlay、启动配置写入和 SD 启动维护入口，保留 FIDO 令牌管理、
-SD 数据卡格式化、恢复出厂设置和重启。SD 数据卡格式化要求系统从 NAND 启动。
-
 ## 视频音频
 
 `video_player` 通过 srgnvdec 的 playback 接口播放 MP4 AAC-LC 音轨，默认使用

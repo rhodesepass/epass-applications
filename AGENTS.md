@@ -64,7 +64,7 @@ devbox 容器里 :8080 静态服务托管整个 `build-wasm/`,编完刷新浏览
 - 字体用角色宏(`FONT_BODY_PATH` 等,`epass_fonts` INTERFACE 目标透传),
   不写死文件名
 - 碰内核/设备节点的探测代码:列进 `applications/<app>/wasm_exclude.txt`,
-  写 `src/system/*_wasm.c` 桩(参考 system_maintenance 的 `system_wasm.c`)
+  写 `src/system/*_wasm.c` 桩(参考 quick_start 的 `system_wasm.c`)
 - 显示只用 wasm 可实现子集:init/init_layer/allocate/free/mount(_alpha)/
   set_layer_alpha/disable/destroy/display_size;**别碰 enqueue/dequeue**
   (异步队列是 epass-only 的视频路径)

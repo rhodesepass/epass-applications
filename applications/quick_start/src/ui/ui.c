@@ -45,7 +45,6 @@ typedef enum {
     PAGE_SETTINGS,
     PAGE_USB,
     PAGE_SYSINFO,
-    PAGE_MAINTENANCE,
     PAGE_COMMUNITY,
     PAGE_COUNT
 } page_id_t;
@@ -53,7 +52,7 @@ typedef enum {
 typedef enum { ARROW_LEFT, ARROW_RIGHT, ARROW_DOWN_LEFT, ARROW_UP_LEFT } arrow_dir_t;
 
 #define MAX_ARROWS 8
-#define SHOT_COUNT 8 /* 截图张数; PAGE_MAINTENANCE 与 PAGE_APPS 共用 applist */
+#define SHOT_COUNT 8 /* 截图张数; 应用页使用 applist */
 #define FADE_MS 120  /* 单程淡入/淡出时长, 翻页总耗时要加上两程 */
 
 struct tutorial_ui {
@@ -635,16 +634,6 @@ static void build_page(tutorial_ui_t *ui)
             "· NAND / SD 卡容量、系统版本\n"
             "· 可在此格式化数据盘\n"
             "· 确认框: KEY_3 确定, KEY_4 取消");
-        break;
-    case PAGE_MAINTENANCE:
-        build_shot_page(ui, "系统维护", "applist",
-            "更多设置可在 应用-系统维护 里打开:\n"
-            "· 格式化数据盘\n"
-            "· 恢复出厂设置\n"
-            "· 设置拓展口功能\n"
-            "· 维护 FIDO 令牌\n"
-            "· #78c8ff 启动USB高速模式#\n"
-            "等进阶功能, 请按屏幕提示谨慎操作。");
         break;
     case PAGE_COMMUNITY: build_page_community(ui); break;
     default: break;
