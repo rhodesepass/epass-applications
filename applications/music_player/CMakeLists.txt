@@ -1,0 +1,28 @@
+find_package(Threads REQUIRED)
+find_package(JPEG REQUIRED)
+pkg_check_modules(TINYALSA IMPORTED_TARGET tinyalsa>=2.0.0)
+
+add_executable(music_player
+    src/main.c src/audio.c src/metadata.c src/metadata_lyrics.c src/ui.c src/ui_cover.c)
+target_compile_options(music_player PRIVATE -Wall -Wextra)
+target_link_libraries(music_player PRIVATE media_files media_ui media_platform Threads::Threads m)
+target_include_directories(music_player PRIVATE ${JPEG_INCLUDE_DIR})
+target_link_libraries(music_player PRIVATE ${JPEG_LIBRARIES} PNG::PNG)
+if(TINYALSA_FOUND)
+    target_compile_definitions(music_player PRIVATE MUSIC_TINYALSA=1)
+    target_link_libraries(music_player PRIVATE PkgConfig::TINYALSA)
+else()
+    find_package(ALSA REQUIRED)
+    target_include_directories(music_player PRIVATE ${ALSA_INCLUDE_DIRS})
+    target_link_libraries(music_player PRIVATE ${ALSA_LIBRARIES})
+endif()
+
+install(TARGETS music_player DESTINATION music_player COMPONENT applications)
+install(FILES appconfig.json icon.png DESTINATION music_player COMPONENT applications)
+
+if(BUILD_TESTING)
+    add_executable(music_metadata_test tests/test_metadata.c src/metadata.c src/metadata_lyrics.c)
+    target_include_directories(music_metadata_test PRIVATE src)
+    target_compile_options(music_metadata_test PRIVATE -UNDEBUG -Wall -Wextra)
+    add_test(NAME music_metadata COMMAND music_metadata_test)
+endif()
