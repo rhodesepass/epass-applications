@@ -3,6 +3,7 @@ set(APPLICATION_NAME quick_start)
 # 纯逻辑部分独立成库, 供单测复用 (device-tree 解析 / VE 判定不碰硬件)
 add_library(quick_start_core STATIC
     src/system/device_report.c
+    src/system/device_clock.c
     src/system/sysinfo.c
     src/system/storage.c
     src/system/ve_check.c
@@ -22,6 +23,11 @@ add_executable(${APPLICATION_NAME}
     src/ui/ui.c
     src/ui/d1s_guide.c
 )
+if(NOT EPASS_PLATFORM_F1C)
+    target_sources(${APPLICATION_NAME} PRIVATE src/port/intro_video.c)
+    target_link_libraries(${APPLICATION_NAME} PRIVATE srgnvdec::srgnvdec)
+    target_compile_definitions(${APPLICATION_NAME} PRIVATE QUICK_START_INTRO_VIDEO=1)
+endif()
 target_compile_features(${APPLICATION_NAME} PRIVATE c_std_11)
 target_include_directories(${APPLICATION_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src

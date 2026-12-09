@@ -9,11 +9,32 @@
 #endif
 
 #include "sysinfo.h"
+#include "device_clock.h"
 #include "storage.h"
 #include "ve_check.h"
 
 #include <stdio.h>
 #include <string.h>
+
+bool device_clock_read(struct tm *local, int *automatic, int *offset)
+{
+    (void)local;
+    *automatic = -1;
+    *offset = 480;
+    return false;
+}
+
+bool device_clock_set(const struct tm *local, int offset)
+{
+    (void)local;
+    (void)offset;
+    return false;
+}
+
+bool device_clock_toggle_auto(void)
+{
+    return false;
+}
 
 bool sysinfo_read_model(char *buf, size_t size)
 {
@@ -24,6 +45,12 @@ bool sysinfo_read_model(char *buf, size_t size)
 bool sysinfo_read_memory_mb(unsigned *mb_out)
 {
     if(mb_out) *mb_out = 64;
+    return true;
+}
+
+bool sysinfo_read_chip(char *buf, size_t size)
+{
+    snprintf(buf, size, "D1s (0x5E00)");
     return true;
 }
 

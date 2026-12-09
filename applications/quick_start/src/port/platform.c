@@ -23,19 +23,59 @@ static uint32_t tick_ms(void)
     return (uint32_t)((uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
 }
 
+struct chrome_span {
+    uint16_t first, end;
+};
+
+static void mark_chrome_damage(tutorial_platform_t *p, const lv_area_t *area)
+{
+    // 两张扫描缓冲交替使用，各自积累从上次提交起需要追平的像素。
+    for(int i = 0; i < 2; ++i) {
+        struct chrome_span *rows = p->chrome_dirty + i * p->height;
+        for(int y = area->y1; y <= area->y2; ++y) {
+            rows[y].first = rows[y].end ? LV_MIN(rows[y].first, area->x1) : area->x1;
+            rows[y].end = LV_MAX(rows[y].end, area->x2 + 1);
+        }
+    }
+}
+
+static void copy_chrome_damage(tutorial_platform_t *p)
+{
+    hal_buffer_t *back = &p->chrome_buffers[p->chrome_back];
+    struct chrome_span *rows = p->chrome_dirty + p->chrome_back * p->height;
+    for(int y = 0; y < p->height; ++y) {
+        if(!rows[y].end) continue;
+        size_t offset = (size_t)y * back->pitch + rows[y].first * 4;
+        size_t bytes = (rows[y].end - rows[y].first) * 4;
+        memcpy((uint8_t *)back->vaddr + offset, p->chrome_cache + offset, bytes);
+        rows[y].end = 0;
+    }
+}
+
 static void flush_cb(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 {
-    (void)area;
     tutorial_platform_t *platform = lv_display_get_user_data(display);
+    if(platform->exit_snapshot) {
+        lv_display_flush_ready(display);
+        return;
+    }
+    if(display == platform->chrome_display && platform->chrome_cache)
+        mark_chrome_damage(platform, area);
     if(lv_display_flush_is_last(display)) {
         int rc;
         if(display == platform->chrome_display) {
             int idx = pixels == platform->chrome_buffers[1].vaddr;
+            if(platform->chrome_cache) {
+                idx = platform->chrome_back;
+                copy_chrome_damage(platform);
+            }
             rc = hal_display_mount_layer_alpha(&platform->drm, platform->mask_layer, 0, 0,
-                                               &platform->chrome_buffers[idx], 255);
+                                               &platform->chrome_buffers[idx], platform->chrome_alpha);
+            if(rc == 0) platform->chrome_back = idx ^ 1;
         } else {
             platform->front = pixels == platform->buffers[1].vaddr;
-            rc = hal_display_mount_layer_alpha(&platform->drm, platform->page_layer, platform->page_x,
+            rc = platform->video_owns_page ? 0 :
+                 hal_display_mount_layer_alpha(&platform->drm, platform->page_layer, platform->page_x,
                                                platform->page_y, &platform->buffers[platform->front],
                                                255);
         }
@@ -58,8 +98,13 @@ static bool init_chrome(tutorial_platform_t *p)
     p->chrome_display = lv_display_create(p->width, p->height);
     if(!p->chrome_display) return false;
     lv_display_set_color_format(p->chrome_display, LV_COLOR_FORMAT_ARGB8888);
-    lv_display_set_buffers_with_stride(p->chrome_display, p->chrome_buffers[0].vaddr,
-        p->chrome_buffers[1].vaddr, p->chrome_buffers[0].size, p->chrome_buffers[0].pitch,
+    // DMA dumb BO 在 C906 上为不可缓存映射，PNG 混合和抗锯齿画线留在普通内存。
+    p->chrome_dirty = calloc(2 * p->height, sizeof(*p->chrome_dirty));
+    if(p->chrome_dirty) p->chrome_cache = calloc(1, p->chrome_buffers[0].size);
+    lv_display_set_buffers_with_stride(p->chrome_display,
+        p->chrome_cache ? p->chrome_cache : p->chrome_buffers[0].vaddr,
+        p->chrome_cache ? NULL : p->chrome_buffers[1].vaddr,
+        p->chrome_buffers[0].size, p->chrome_buffers[0].pitch,
         LV_DISPLAY_RENDER_MODE_DIRECT);
     lv_display_set_user_data(p->chrome_display, p);
     lv_display_set_flush_cb(p->chrome_display, flush_cb);
@@ -87,8 +132,10 @@ static void release_shade(tutorial_platform_t *p)
     }
 }
 
-static void init_shade(tutorial_platform_t *p, int height)
+void tutorial_platform_enable_page_shade(tutorial_platform_t *p)
 {
+    if(!p->chrome_display) return;
+    int height = TUTORIAL_BODY_HEIGHT * p->width / 360;
     int fd = open("/sys/devices/platform/soc/5100000.mixer/palette", O_RDWR | O_CLOEXEC);
     if(fd < 0) return;
     if(pread(fd, &p->saved_entry, 4, SHADE_OFFSET) != 4) { close(fd); return; }
@@ -114,6 +161,69 @@ void tutorial_platform_shade(tutorial_platform_t *p, uint8_t opacity)
     if(pwrite(p->palette_fd, &entry, 4, SHADE_OFFSET) != 4) release_shade(p);
 }
 
+static bool prepare_exit_snapshot(tutorial_platform_t *p)
+{
+    if(!p->chrome_display || !p->chrome_cache ||
+       !hal_display_layer_can_fade(&p->drm, p->mask_layer)) return false;
+    hal_buffer_t *snapshot = &p->chrome_buffers[p->chrome_back];
+    hal_buffer_t *page = &p->buffers[p->front];
+    for(int y = 0; y < p->height; ++y) {
+        size_t offset = (size_t)y * snapshot->pitch;
+        const uint32_t *ui = (const uint32_t *)(p->chrome_cache + offset);
+        uint32_t *out = (uint32_t *)(snapshot->vaddr + offset);
+        int line = y - p->page_y;
+        const uint16_t *body = line >= 0 && line < (int)page->height ?
+            (const uint16_t *)(page->vaddr + (size_t)line * page->pitch) : NULL;
+        for(int x = 0; x < p->width; ++x) {
+            unsigned alpha = ui[x] >> 24;
+            if(alpha == 255) { out[x] = ui[x]; continue; }
+            uint16_t pixel = body ? body[x] : 0;
+            unsigned r = ((pixel >> 11) * 255 / 31);
+            unsigned g = (((pixel >> 5) & 63) * 255 / 63);
+            unsigned b = ((pixel & 31) * 255 / 31);
+            if(alpha) {
+                r = (r * (255-alpha) + ((ui[x] >> 16) & 255) * alpha) / 255;
+                g = (g * (255-alpha) + ((ui[x] >> 8) & 255) * alpha) / 255;
+                b = (b * (255-alpha) + (ui[x] & 255) * alpha) / 255;
+            }
+            out[x] = 0xff000000u | (r << 16) | (g << 8) | b;
+        }
+    }
+    release_shade(p);
+    if(hal_display_mount_layer_alpha(&p->drm, p->mask_layer, 0, 0, snapshot, 255) < 0)
+        return false;
+    hal_buffer_t *black = &p->buffers[p->front ^ 1];
+    memset(black->vaddr, 0, black->size);
+    if(hal_display_mount_layer_alpha(&p->drm, p->page_layer, 0, p->page_y, black, 255) < 0)
+        return false;
+    p->exit_snapshot = true;
+    return true;
+}
+
+bool tutorial_platform_exit_alpha(tutorial_platform_t *p, uint8_t alpha)
+{
+    if(!p->exit_snapshot && !prepare_exit_snapshot(p)) return false;
+    if(tutorial_platform_chrome_alpha(p, alpha)) return true;
+    p->exit_snapshot = false;
+    return false;
+}
+
+bool tutorial_platform_chrome_alpha(tutorial_platform_t *p, uint8_t alpha)
+{
+    if(!p->chrome_display || p->chrome_alpha_failed ||
+       !hal_display_layer_can_fade(&p->drm, p->mask_layer)) return false;
+    if(alpha == p->chrome_alpha) return true;
+    if(hal_display_set_layer_alpha(&p->drm, p->mask_layer, alpha) < 0) {
+        fprintf(stderr, "quick_start: fixed UI alpha failed, using software fade\n");
+        p->chrome_alpha_failed = true;
+        p->chrome_alpha = 255;
+        lv_obj_invalidate(lv_display_get_screen_active(p->chrome_display));
+        return false;
+    }
+    p->chrome_alpha = alpha;
+    return true;
+}
+
 bool tutorial_platform_position_page(tutorial_platform_t *p, int x)
 {
     int rc = hal_display_mount_layer(&p->drm, p->page_layer, x, p->page_y, &p->buffers[p->front]);
@@ -132,6 +242,7 @@ bool tutorial_platform_init(tutorial_platform_t *platform)
 {
     memset(platform, 0, sizeof(*platform));
     platform->palette_fd = -1;
+    platform->chrome_alpha = 255;
     if(hal_display_init(&platform->drm) < 0) return false;
     hal_display_display_size(&platform->drm, &platform->width, &platform->height);
     /* D1s 的 UI 通道里四个 overlay 只按优先级覆盖，层间没有 alpha。
@@ -153,7 +264,6 @@ bool tutorial_platform_init(tutorial_platform_t *platform)
         if(init_chrome(platform)) {
             platform->page_y = TUTORIAL_BODY_Y * platform->width / 360;
             page_height = TUTORIAL_BODY_HEIGHT * platform->width / 360;
-            init_shade(platform, page_height);
         } else {
             fprintf(stderr, "quick_start: fixed UI plane unavailable, using single display\n");
             for(int i = 0; i < 2; ++i) {
@@ -279,10 +389,14 @@ void tutorial_platform_destroy(tutorial_platform_t *platform)
     if(platform->chrome_display) {
         lv_display_delete(platform->chrome_display);
         hal_display_disable_layer_sync(&platform->drm, platform->mask_layer);
+        if(platform->exit_snapshot)
+            hal_display_set_layer_alpha(&platform->drm, platform->mask_layer, 255);
         for(int i = 0; i < 2; ++i)
             hal_display_free_buffer(&platform->drm, platform->mask_layer, &platform->chrome_buffers[i]);
     }
     if(platform->display) lv_display_delete(platform->display);
+    free(platform->chrome_cache);
+    free(platform->chrome_dirty);
     if(platform->has_overlay)
         hal_display_free_buffer(&platform->drm, platform->mask_layer, &platform->overlay_buf);
     hal_display_free_buffer(&platform->drm, platform->page_layer, &platform->buffers[0]);

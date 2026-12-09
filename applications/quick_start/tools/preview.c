@@ -1,5 +1,5 @@
 /* 离屏渲染教程各页到 PNG (dev 工具, 无需设备):
- *   preview <输出目录> [宽 高] [slider]     默认 360 640
+ *   preview <输出目录> [宽 高] [slider|opening [跳过时刻(ms)]]     默认 360 640
  * 构建: cmake -DQUICK_START_PREVIEW=ON, 目标 quick_start_preview */
 #define _POSIX_C_SOURCE 200809L
 
@@ -17,6 +17,13 @@ static uint32_t tick_ms(void)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint32_t)((uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+
+static uint32_t frame_time;
+
+static uint32_t preview_clock(void)
+{
+    return frame_time;
 }
 
 static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px)
@@ -55,13 +62,14 @@ static bool save_png(const char *path, const uint8_t *rgb565, int w, int h)
 
 int main(int argc, char **argv)
 {
-    if(argc < 2) { fprintf(stderr, "usage: %s <outdir> [w h] [slider]\n", argv[0]); return 1; }
+    if(argc < 2) { fprintf(stderr, "usage: %s <outdir> [w h] [slider|opening [skip_ms [fps]]]\n", argv[0]); return 1; }
     const char *outdir = argv[1];
     int w = argc > 3 ? atoi(argv[2]) : 360;
     int h = argc > 3 ? atoi(argv[3]) : 640;
+    bool opening = argc > 4 && strcmp(argv[4], "opening") == 0;
 
     lv_init();
-    lv_tick_set_cb(tick_ms);
+    lv_tick_set_cb(opening ? preview_clock : tick_ms);
     lv_display_t *disp = lv_display_create(w, h);
     lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
     uint8_t *fb = malloc((size_t)w * h * 2);
@@ -71,11 +79,33 @@ int main(int argc, char **argv)
 
     tutorial_platform_t plat;
     memset(&plat, 0, sizeof(plat));
-    plat.input.has_slider = argc > 4 && strcmp(argv[4], "slider") == 0;
+    plat.input.has_slider = opening || (argc > 4 && strcmp(argv[4], "slider") == 0);
+    if(opening) plat.display = disp;
     plat.width = w;
     plat.height = h;
     tutorial_ui_t *ui = tutorial_ui_create(&plat);
     if(!ui) { fprintf(stderr, "ui create failed (字体路径? FONT_REGISTRY_DIR)\n"); return 1; }
+
+    if(opening) {
+        int skip_ms = argc > 5 ? atoi(argv[5]) : -1;
+        int fps = argc > 6 ? atoi(argv[6]) : 25;
+        if(fps < 1 || fps > 120) return 1;
+        for(int frame = 0; frame <= 5 * fps; ++frame) {
+            int ms = frame * 1000 / fps;
+            frame_time = (uint32_t)ms;
+            if(skip_ms >= 0 && ms >= skip_ms) {
+                tutorial_ui_handle_key(ui, TUTORIAL_KEY_ENTER);
+                skip_ms = -1;
+            }
+            tutorial_ui_tick(ui);
+            lv_refr_now(disp);
+            char path[512];
+            snprintf(path, sizeof(path), "%s/frame-%04d.png", outdir, ms);
+            if(!save_png(path, fb, w, h)) return 1;
+        }
+        tutorial_ui_destroy(ui);
+        return 0;
+    }
 
     for(int page = 0; !tutorial_ui_should_exit(ui); page++) {
         /* 给 VE 检测线程一点时间出结果 (host 上秒失败 → UNKNOWN) */

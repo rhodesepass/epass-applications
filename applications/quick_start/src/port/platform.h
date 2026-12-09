@@ -19,6 +19,13 @@ typedef struct {
     lv_display_t *display;
     lv_display_t *chrome_display;
     hal_buffer_t chrome_buffers[2];
+    uint8_t *chrome_cache;
+    struct chrome_span *chrome_dirty;
+    int chrome_back;
+    uint8_t chrome_alpha;
+    bool exit_snapshot;
+    bool chrome_alpha_failed;
+    bool video_owns_page;
     int front, page_x, page_y;
     hal_buffer_t shade_buffer;
     int palette_fd;
@@ -45,7 +52,10 @@ bool tutorial_platform_init(tutorial_platform_t *platform);
 void tutorial_platform_destroy(tutorial_platform_t *platform);
 tutorial_key_t tutorial_platform_read_key(tutorial_platform_t *platform);
 bool tutorial_platform_position_page(tutorial_platform_t *platform, int x);
+bool tutorial_platform_chrome_alpha(tutorial_platform_t *platform, uint8_t alpha);
+bool tutorial_platform_exit_alpha(tutorial_platform_t *platform, uint8_t alpha);
 void tutorial_platform_shade(tutorial_platform_t *platform, uint8_t opacity);
+void tutorial_platform_enable_page_shade(tutorial_platform_t *platform);
 void tutorial_platform_set_brightness(int level);
 
 /* 遮罩层填成纯色 RGB565。透明度走 plane alpha。 */

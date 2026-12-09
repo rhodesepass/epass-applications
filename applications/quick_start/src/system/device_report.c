@@ -17,6 +17,14 @@ void device_report_read(device_report_t *r, int width, int height)
         strcpy(row->value, "读取失败   WARNING");
         row->status = REPORT_WARN;
     }
+#if !EPASS_PLATFORM_F1C
+    row = &r->rows[REPORT_CHIP];
+    row->caption = "芯片型号：";
+    if(!sysinfo_read_chip(row->value, sizeof(row->value))) {
+        strcpy(row->value, "读取失败");
+        row->status = REPORT_MUTED;
+    }
+#endif
     row = &r->rows[REPORT_SCREEN];
     if((width == 360 && height == 640) || (width == 720 && height == 1280))
         snprintf(row->value, sizeof(row->value), "%dp (%dx%d)", width, width, height);

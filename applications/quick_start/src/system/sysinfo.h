@@ -33,6 +33,7 @@ sysinfo_boot_t sysinfo_parse_boot_source(const char *cmdline);
 
 /* /proc/device-tree/model, NUL 结尾 */
 bool sysinfo_read_model(char *buf, size_t size);
+bool sysinfo_read_chip(char *buf, size_t size);
 
 /* 物理内存 MB: device-tree memory/reg 或 memory@<addr>/reg 优先, 回退 /proc/meminfo MemTotal */
 bool sysinfo_read_memory_mb(unsigned *mb_out);

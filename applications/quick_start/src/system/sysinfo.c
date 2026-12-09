@@ -5,6 +5,9 @@
 #include <dirent.h>
 #include <stdio.h>
 #include <string.h>
+#if !EPASS_PLATFORM_F1C && defined(__riscv)
+#include <epass_chip.h>
+#endif
 
 bool sysinfo_parse_memory_reg(const uint8_t *data, size_t len, unsigned *mb_out)
 {
@@ -70,6 +73,17 @@ bool sysinfo_read_model(char *buf, size_t size)
     if(n == 0) return false;
     buf[n] = '\0';
     return true;
+}
+
+bool sysinfo_read_chip(char *buf, size_t size)
+{
+#if !EPASS_PLATFORM_F1C && defined(__riscv)
+    return epass_read_chip(buf, size);
+#else
+    (void)buf;
+    (void)size;
+    return false;
+#endif
 }
 
 static bool read_memory_reg_file(const char *path, unsigned *mb_out)
