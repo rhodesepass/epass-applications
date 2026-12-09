@@ -66,6 +66,7 @@ struct tutorial_ui {
     bool should_exit;
     bool is_720;
     bool has_slider;
+    bool slider_error;
     char base_dir[192]; /* 资源根: 可执行文件所在目录 (启动器不保证 cwd) */
 
     /* 字体子集不保证有箭头字形, lv_line 自画; 点数组须比 lv_line 活得久 */
@@ -693,6 +694,31 @@ tutorial_ui_t *tutorial_ui_create(tutorial_platform_t *platform)
         if(!ui->guide) { free(ui); return NULL; }
         return ui;
     }
+    ui->slider_error = true;
+    ui->font_title = load_font(FONT_TITLE_PATH, "SourceHanSerifSC-Heavy.otf", scaled(ui, 30));
+    ui->font_small = load_font(FONT_BODY_PATH, "SourceHanSansSC-Regular.otf", scaled(ui, 16));
+    if(!ui->font_title || !ui->font_small) {
+        tutorial_ui_destroy(ui);
+        return NULL;
+    }
+    ui->root = lv_screen_active();
+    lv_obj_set_style_bg_color(ui->root, lv_color_hex(0x0a0d13), 0);
+    lv_obj_set_style_bg_opa(ui->root, LV_OPA_COVER, 0);
+
+    lv_obj_t *msg = lv_label_create(ui->root);
+    lv_obj_set_style_text_font(msg, ui->font_title, 0);
+    lv_obj_set_style_text_color(msg, COL_WARN, 0);
+    lv_obj_set_style_text_align(msg, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(msg, "触摸板异常");
+    lv_obj_center(msg);
+
+    ui->hint = lv_label_create(ui->root);
+    lv_obj_set_style_text_font(ui->hint, ui->font_small, 0);
+    lv_obj_set_style_text_color(ui->hint, COL_MUTED, 0);
+    lv_obj_set_style_text_align(ui->hint, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(ui->hint, "按电源键退出");
+    lv_obj_align(ui->hint, LV_ALIGN_BOTTOM_MID, 0, -scaled(ui, 28));
+    return ui;
 #endif
     ui->font_title = load_font(FONT_TITLE_PATH, "SourceHanSerifSC-Heavy.otf", scaled(ui, 30));
     ui->font_body = load_font(FONT_BODY_PATH, "SourceHanSansSC-Regular.otf", scaled(ui, 19));
@@ -734,6 +760,10 @@ void tutorial_ui_handle_key(tutorial_ui_t *ui, tutorial_key_t key)
         ui->should_exit = d1s_guide_handle_key(ui->guide, key);
         return;
     }
+    if(ui->slider_error) {
+        if(key != TUTORIAL_KEY_NONE) ui->should_exit = true;
+        return;
+    }
     switch(key) {
     case TUTORIAL_KEY_PREV:
         if(ui->page_index > 0) { ui->page_index--; goto_page(ui); }
@@ -757,6 +787,7 @@ void tutorial_ui_tick(tutorial_ui_t *ui)
         d1s_guide_tick(ui->guide);
         return;
     }
+    if(ui->slider_error) return;
     if(ui->has_slider != hal_input_has_slider(&ui->platform->input))
         build_page(ui);
     if(ui->ve_started && !ui->ve_shown && ui->ve_value)

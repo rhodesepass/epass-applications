@@ -257,8 +257,20 @@ bool tutorial_platform_init(tutorial_platform_t *platform)
 #endif
     lv_init();
     lv_tick_set_cb(tick_ms);
+#if EPASS_PLATFORM_F1C
     if(hal_input_init(&platform->input) <= 0) goto fail;
-    bool slider = !EPASS_PLATFORM_F1C && hal_input_has_slider(&platform->input);
+    bool slider = false;
+#else
+    hal_input_init(&platform->input);
+    bool slider = hal_input_has_slider(&platform->input);
+#ifndef __EMSCRIPTEN__
+    if(!slider) {
+        hal_input_destroy(&platform->input);
+        hal_input_init_with_side_button(&platform->input);
+        slider = hal_input_has_slider(&platform->input);
+    }
+#endif
+#endif
     int page_height = platform->height;
     if(slider) {
         if(init_chrome(platform)) {
