@@ -3,6 +3,7 @@ project(epass_applications C)
 include(CTest)
 
 set(EPASS_PLATFORM "d1s" CACHE STRING "Target SoC platform (f1c|d1s)")
+option(EPASS_REMOTE_DISPLAY_ENTRY "Install the Wi-Fi display launcher" OFF)
 set_property(CACHE EPASS_PLATFORM PROPERTY STRINGS f1c d1s)
 if(EPASS_PLATFORM STREQUAL "f1c")
   set(EPASS_PLATFORM_F1C 1)

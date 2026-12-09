@@ -1,9 +1,9 @@
 {
   "version": 2,
   "app_ver": 1,
-  "name": "USB 副屏",
-  "uuid": "361eb468-04dc-47d7-92be-48d4e498620d",
-  "description": "Linux 桌面通过 USB 投屏",
+  "name": "无线副屏",
+  "uuid": "5b7c12a9-9f28-4d0e-b8c4-61f38e9a2c10",
+  "description": "通过 Wi-Fi 显示桌面画面",
   "icon": "icon.png",
   "executable": {"file": "start.sh"},
   "type": "fg",
