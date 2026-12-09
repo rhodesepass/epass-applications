@@ -52,6 +52,8 @@ static inline bool hal_input_has_slider(const hal_input_t *in)
 /* 扫描导航键/slider 设备并在轮询中重扫。返回设备数，0 = 没找到或初始化失败。 */
 int hal_input_init(hal_input_t *in);
 int hal_input_init_slider(hal_input_t *in);
+/* D1s USB 副屏使用独立机身键作为返回键；触摸条仍走手势事件。 */
+int hal_input_init_with_side_button(hal_input_t *in);
 bool hal_input_slider_feedback(const hal_input_t *in, int *position, unsigned *progress);
 void hal_input_destroy(hal_input_t *in);
 

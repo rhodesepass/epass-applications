@@ -23,7 +23,7 @@
 
 typedef struct {
     char path[PATH_MAX];
-    bool touch, contact, dropped, frame_pending;
+    bool touch, contact, dropped, frame_pending, side_button;
     int x, minimum, maximum;
     unsigned flags;
     unsigned long keys[BITS(KEY_MAX + 1)], blocked[BITS(KEY_MAX + 1)];
@@ -39,6 +39,7 @@ typedef struct {
     unsigned touch_head, touch_count;
     uint32_t scan_at;
     bool invert;
+    bool use_side_button;
 } input_backend_t;
 
 static uint32_t now_ms(void)
@@ -60,9 +61,10 @@ static void set_bit(unsigned long *bits, unsigned n, bool value)
     else bits[n / (8 * sizeof(*bits))] &= ~mask;
 }
 
-static int map_key(unsigned code)
+static int map_key(unsigned code, bool side_button)
 {
     switch (code) {
+    case KEY_0: return side_button ? HAL_KEY_CANCEL : -1;
     case KEY_1: case KEY_UP: case KEY_LEFT: return HAL_KEY_UP;
     case KEY_2: case KEY_DOWN: case KEY_RIGHT: return HAL_KEY_DOWN;
     case KEY_3: case KEY_ENTER: return HAL_KEY_CONFIRM;
@@ -134,7 +136,7 @@ static void action(input_backend_t *b, hal_touch_action_t a)
 static void release_keys(input_backend_t *b, input_source_t *s)
 {
     for (unsigned code = 0; code <= KEY_MAX; ++code) {
-        int key = map_key(code);
+        int key = map_key(code, s->side_button);
         if (key >= 0 && bit(s->keys, code) && --b->held[key] == 0)
             enqueue(b, (hal_input_event_t){.key = key});
     }
@@ -189,14 +191,16 @@ static void scan_sources(hal_input_t *in)
         bool slider = !strcmp(name, "CH32 touch slider");
         bool touch = slider && bit(keys, BTN_TOUCH) && bit(axes, ABS_X) && bit(axes, ABS_MISC);
         bool nav = false;
+        bool side_button = b->use_side_button && !strcmp(name, "keys");
         for (unsigned code = 0; code <= KEY_MAX; ++code)
-            if (map_key(code) >= 0 && bit(keys, code)) nav = true;
+            if (map_key(code, side_button) >= 0 && bit(keys, code)) nav = true;
         if ((in->slider_only && !touch) || (slider && !touch) || (!touch && !nav)) {
             close(fd);
             continue;
         }
         input_source_t *s = &b->sources[slot];
         memset(s, 0, sizeof(*s));
+        s->side_button = side_button;
         s->touch = touch;
         if (touch) {
             struct input_absinfo pos;
@@ -221,7 +225,7 @@ static void scan_sources(hal_input_t *in)
     closedir(dir);
 }
 
-static int init_sources(hal_input_t *in, bool slider_only)
+static int init_sources(hal_input_t *in, bool slider_only, bool side_button)
 {
     if (!in) return 0;
     memset(in, 0, sizeof(*in));
@@ -229,6 +233,7 @@ static int init_sources(hal_input_t *in, bool slider_only)
     input_backend_t *b = calloc(1, sizeof(*b));
     if (!b) return 0;
     in->backend = b;
+    b->use_side_button = side_button;
     in->slider_only = slider_only;
     const char *invert = getenv("EPASS_TOUCH_INVERT");
     b->invert = invert && !strcmp(invert, "1");
@@ -238,12 +243,17 @@ static int init_sources(hal_input_t *in, bool slider_only)
 
 int hal_input_init(hal_input_t *in)
 {
-    return init_sources(in, false);
+    return init_sources(in, false, false);
 }
 
 int hal_input_init_slider(hal_input_t *in)
 {
-    return init_sources(in, true);
+    return init_sources(in, true, false);
+}
+
+int hal_input_init_with_side_button(hal_input_t *in)
+{
+    return init_sources(in, false, true);
 }
 
 bool hal_input_slider_feedback(const hal_input_t *in, int *position, unsigned *progress)
@@ -279,7 +289,7 @@ void hal_input_destroy(hal_input_t *in)
 
 static void key_event(input_backend_t *b, input_source_t *s, const struct input_event *ev)
 {
-    int key = map_key(ev->code);
+    int key = map_key(ev->code, s->side_button);
     if (key < 0 || ev->value < 0 || ev->value > 2) return;
     if (bit(s->blocked, ev->code)) {
         if (!ev->value) set_bit(s->blocked, ev->code, false);

@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "app_ver": 1,
+  "name": "USB 副屏",
+  "uuid": "361eb468-04dc-47d7-92be-48d4e498620d",
+  "description": "Linux 桌面通过 USB 投屏",
+  "icon": "icon.png",
+  "executable": {"file": "start.sh"},
+  "type": "fg",
+  "screens": ["720x1280"]
+}
