@@ -1,0 +1,10 @@
+prefix=/usr
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: epass-app-common
+Description: ePass display, input and media widgets
+Version: 1
+Requires: libdrm lvgl
+Libs: -L${libdir} -lmedia_ui -lhal_input -lhal_display -pthread
+Cflags: -I${includedir}/epass-app-common

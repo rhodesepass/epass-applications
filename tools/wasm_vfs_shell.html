@@ -54,9 +54,11 @@
 </div>
 <script>
   var vfsRunning = false;
+  var openExtensions = [];
 
   var Module = {
     onRuntimeInitialized: function() {
+      openExtensions = JSON.parse(Module.FS.readFile('/appconfig.json', {encoding: 'utf8'})).extensions;
       vfsSeedSamples();
       vfsRefresh();
       /* 主页文件面板经 ?open=/data/xxx 直启, 模拟文件管理器把路径递过来 */
@@ -129,7 +131,7 @@
       span.title = name;
       var open = document.createElement('button');
       open.textContent = '打开';
-      open.disabled = vfsRunning;
+      open.disabled = vfsRunning || !canOpen(name);
       open.onclick = function() { vfsOpen(name); };
       var del = document.createElement('button');
       del.textContent = '✕';
@@ -149,8 +151,13 @@
     });
   }
 
+  function canOpen(name) {
+    return openExtensions.some(function(ext) { return name.toLowerCase().endsWith(ext.toLowerCase()); });
+  }
+
   function vfsOpen(name) {
     if (vfsRunning) return;
+    if (!canOpen(name)) { vfsStatus('此应用无法打开 ' + name); return; }
     vfsRunning = true;
     vfsStatus('运行中: ' + name);
     vfsRefresh();

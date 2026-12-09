@@ -12,6 +12,7 @@ host=0
 boost=0
 child=
 prior=
+owned_modules=
 alive() { kill -0 "$owner" 2>/dev/null; }
 wait_role() {
     n=0
@@ -27,6 +28,7 @@ restore() {
         wait "$child" 2>/dev/null || :
         child=
     fi
+    exec 8>&-
     if [ "$boost" = 1 ]; then
         until echo otg-off >"$power/bmc_control"; do
             echo '关闭升压失败，正在重试。请勿接回电脑。'
@@ -46,6 +48,20 @@ restore() {
         esac
         detached=0
     fi
+    for module in $owned_modules; do
+        n=0
+        while [ -d "/sys/module/$module" ]; do
+            rmmod "$module" 2>/dev/null && break
+            n=$((n+1))
+            if [ "$n" -ge 5 ]; then
+                echo "未能卸载串口模块 $module" >&2
+                logger -t terminal "未能卸载串口模块 $module"
+                break
+            fi
+            sleep .1
+        done
+    done
+    owned_modules=
 }
 trap 'exit 0' TERM INT HUP
 trap 'trap "" TERM HUP INT; restore' EXIT
@@ -73,6 +89,12 @@ while alive; do
     sleep .3
 done
 alive || exit 0
+for module in usbserial ch341 cp210x ftdi_sio pl2303 cdc_acm; do
+    [ -d "/sys/module/$module" ] && continue
+    # 先登记，确保 modprobe 期间关闭会话也能按依赖逆序清理。
+    owned_modules="$module $owned_modules"
+    modprobe "$module" || fail "无法加载串口模块 $module。"
+done
 # 先确认内核与 BMC 均接受 OTG 命令，再释放可用的 gadget。
 echo otg-off >"$power/bmc_control" || fail 'BMC 不支持 OTG 控制或暂时无法通信。'
 reply=$(usbaioctl status) || fail '无法连接 USB 管理器。'

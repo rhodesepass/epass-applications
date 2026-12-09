@@ -2,14 +2,12 @@ set(APPLICATION_NAME image_viewer)
 
 add_executable(${APPLICATION_NAME}
     src/main.c
-    src/port/platform.c
     src/viewer/gallery.c
     src/ui/ui.c
 )
 
 target_include_directories(${APPLICATION_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/port
     ${CMAKE_CURRENT_SOURCE_DIR}/src/viewer
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ui
     ${LIBDRM_INCLUDE_DIRS}
@@ -23,7 +21,8 @@ target_compile_options(${APPLICATION_NAME} PRIVATE
 )
 
 target_link_libraries(${APPLICATION_NAME} PRIVATE
-    hal_display
+    media_platform
+    media_files
     media_ui
     lvgl
     epass_fonts

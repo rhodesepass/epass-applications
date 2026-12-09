@@ -51,8 +51,8 @@ int hal_display_init(hal_display_t *hal_display)
         /* 清掉上一轮运行残留的层状态 */
         for (var id in Module.halLayers) {
             var c = Module.halLayers[id];
-            c.style.opacity = '';
-            c.style.visibility = id == 2 ? '' : 'hidden';
+            c.style.opacity = "";
+            c.style.visibility = id == 2 ? "" : 'hidden';
         }
     }, WASM_DISPLAY_WIDTH, WASM_DISPLAY_HEIGHT);
     return 0;
@@ -74,7 +74,7 @@ int hal_display_destroy(hal_display_t *hal_display)
         if (Module.halLayers) {
             for (var id in Module.halLayers) {
                 var c = Module.halLayers[id];
-                c.style.opacity = '';
+                c.style.opacity = "";
                 if (id == 2) {
                     var ctx = c.getContext('2d');
                     ctx.fillStyle = '#000';
@@ -217,7 +217,7 @@ static int wasm_blit(hal_display_t *hal_display, int layer_id, int x, int y,
 
     EM_ASM({
         var c = Module.halLayers[$0];
-        c.style.visibility = '';
+        c.style.visibility = "";
         var img = new ImageData(
             new Uint8ClampedArray(HEAPU8.buffer, $1, $2 * $3 * 4), $2, $3);
         var ctx = c.getContext('2d');

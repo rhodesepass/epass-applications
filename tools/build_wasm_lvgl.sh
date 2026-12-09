@@ -61,6 +61,7 @@ if grep -q '"type"[[:space:]]*:[[:space:]]*"fg_ext"' "applications/$APP/appconfi
     PRE_JS=tools/wasm_vfs_pre.js
     # /data 挂 IDBFS(上传与阅读进度跨刷新持久), 需要 idbfs 库
     VFS_FLAGS="-sEXPORTED_RUNTIME_METHODS=FS,callMain -lidbfs.js"
+    EMBED="$EMBED --embed-file applications/$APP/appconfig.json@/appconfig.json"
     # 示例文件放 /samples, 首次由外壳页播种进 /data(IDBFS 挂载会盖住挂载点)
     [ -d "tools/wasm_samples/$APP" ] && \
         EMBED="$EMBED --preload-file tools/wasm_samples/$APP@/samples"
@@ -79,10 +80,18 @@ sed 's/#define LV_USE_OS   LV_OS_PTHREAD/#define LV_USE_OS   LV_OS_NONE/' \
 # 的 wasm 后端因此能用与 epass 相同的阻塞式 while(含平台层逐步改 alpha 的
 # 阻塞式过渡)。代价是 wasm 体积变大, 预览场景可接受。
 INPUT_SRCS=hal/src/hal_input_wasm.c
+IMAGE_PORTS=""
+if [ "$APP" = music_player ]; then IMAGE_PORTS="-sUSE_LIBJPEG=1"; fi
 case "$APP" in
-    ebook_reader|image_viewer|quick_start|terminal)
+    ebook_reader|image_viewer|music_player|quick_start|terminal)
         INPUT_SRCS="hal/src/hal_input_slider_wasm.c hal/src/hal_input_gestures.c"
         APP_SRCS="$APP_SRCS applications/common/media_ui/media_ui.c"
+        ;;
+esac
+case "$APP" in
+    image_viewer|music_player)
+        APP_SRCS="$APP_SRCS applications/common/media_files/media_files.c -Iapplications/common/media_files"
+        APP_SRCS="$APP_SRCS applications/common/media_platform/media_platform.c -Iapplications/common/media_platform"
         ;;
 esac
 if [ "$APP" = terminal ]; then
@@ -107,6 +116,7 @@ emcc \
     -O2 -Wall \
     -sUSE_FREETYPE=1 \
     -sUSE_LIBPNG=1 \
+    $IMAGE_PORTS \
     -sALLOW_MEMORY_GROWTH=1 \
     -sMINIFY_HTML=0 \
     -sASYNCIFY \

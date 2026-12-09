@@ -11,7 +11,7 @@ typedef struct {
     lv_display_t *display;
     hal_input_t input;
     int width, height;
-} iv_platform_t;
+} media_platform_t;
 
-bool iv_platform_init(iv_platform_t *platform);
-void iv_platform_destroy(iv_platform_t *platform);
+bool media_platform_init(media_platform_t *platform, int (*init_input)(hal_input_t *));
+void media_platform_destroy(media_platform_t *platform);

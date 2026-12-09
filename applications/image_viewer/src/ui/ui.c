@@ -12,7 +12,7 @@
 
 struct iv_ui {
     media_ui_t media;
-    iv_platform_t *platform;
+    media_platform_t *platform;
     iv_gallery_t *gallery;
 
     lv_obj_t *image;
@@ -92,7 +92,7 @@ static void show_current(iv_ui_t *ui)
     lv_obj_move_foreground(ui->status);
 }
 
-iv_ui_t *iv_ui_create(iv_platform_t *platform, iv_gallery_t *gallery)
+iv_ui_t *iv_ui_create(media_platform_t *platform, iv_gallery_t *gallery)
 {
     iv_ui_t *ui = calloc(1, sizeof(*ui));
     if(!ui) return NULL;

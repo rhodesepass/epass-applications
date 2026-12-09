@@ -1,13 +1,8 @@
 #pragma once
 
-#include <stdbool.h>
-#include <stddef.h>
+#include "media_files.h"
 
-typedef struct {
-    char **paths; /* 同目录下所有图片的绝对路径，按文件名排序 */
-    size_t count;
-    size_t current;
-} iv_gallery_t;
+typedef media_files_t iv_gallery_t;
 
 bool iv_gallery_is_image(const char *path);
 bool iv_gallery_is_gif(const char *path);

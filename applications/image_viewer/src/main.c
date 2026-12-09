@@ -1,4 +1,4 @@
-#include "port/platform.h"
+#include "media_platform.h"
 #include "ui/ui.h"
 #include "viewer/gallery.h"
 
@@ -18,7 +18,7 @@ static void stop_signal(int signal_number)
 
 typedef struct {
     iv_gallery_t gallery;
-    iv_platform_t platform;
+    media_platform_t platform;
     iv_ui_t *ui;
 } iv_app_t;
 
@@ -49,7 +49,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "failed to enumerate images beside: %s\n", argv[1]);
         return 1;
     }
-    if(!iv_platform_init(&app.platform)) {
+    if(!media_platform_init(&app.platform, hal_input_init_slider)) {
         fprintf(stderr, "failed to initialize DRM/LVGL/input\n");
         iv_gallery_free(&app.gallery);
         return 1;
@@ -62,7 +62,7 @@ int main(int argc, char **argv)
     result = 0;
     iv_ui_destroy(app.ui);
 cleanup:
-    iv_platform_destroy(&app.platform);
+    media_platform_destroy(&app.platform);
     iv_gallery_free(&app.gallery);
     return result;
 }

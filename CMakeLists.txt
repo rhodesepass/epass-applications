@@ -105,6 +105,7 @@ else()
   list(FILTER LVGL_SRCS EXCLUDE REGEX "\\.cpp$")
   set_target_properties(lvgl PROPERTIES SOURCES "${LVGL_SRCS}")
   target_include_directories(lvgl PRIVATE ${FREETYPE_INCLUDE_DIRS})
+  set_property(TARGET lvgl APPEND PROPERTY INTERFACE_LINK_LIBRARIES PNG::PNG ${FREETYPE_LIBRARIES})
   # LVGL 自身把源码根导出为 include (-> <lvgl.h>); 再把源码根的父目录加进来,
   # 让 <lvgl/lvgl.h> 这种带前缀的写法也能解析 (设备侧靠 buildroot 全局 -I/usr/include)。
   target_include_directories(lvgl INTERFACE ${CMAKE_BINARY_DIR}/_lvgl)

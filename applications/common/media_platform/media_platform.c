@@ -1,4 +1,4 @@
-#include "platform.h"
+#include "media_platform.h"
 
 #include <fcntl.h>
 #include <stdio.h>
@@ -17,7 +17,7 @@ static uint32_t tick_ms(void)
 static void flush_cb(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 {
     (void)area;
-    iv_platform_t *platform = lv_display_get_user_data(display);
+    media_platform_t *platform = lv_display_get_user_data(display);
     if(lv_display_flush_is_last(display)) {
         int idx = (pixels == platform->buffers[1].vaddr) ? 1 : 0;
         hal_display_mount_layer(&platform->drm, 2, 0, 0, &platform->buffers[idx]);
@@ -25,7 +25,7 @@ static void flush_cb(lv_display_t *display, const lv_area_t *area, uint8_t *pixe
     lv_display_flush_ready(display);
 }
 
-bool iv_platform_init(iv_platform_t *platform)
+bool media_platform_init(media_platform_t *platform, int (*init_input)(hal_input_t *))
 {
     memset(platform, 0, sizeof(*platform));
     if(hal_display_init(&platform->drm) < 0) return false;
@@ -50,14 +50,14 @@ bool iv_platform_init(iv_platform_t *platform)
     lv_display_set_buffers(platform->display, platform->buffers[0].vaddr,
                            platform->buffers[1].vaddr, bytes,
                            LV_DISPLAY_RENDER_MODE_DIRECT);
-    if(hal_input_init_slider(&platform->input) <= 0) goto fail;
+    if(init_input(&platform->input) <= 0) goto fail;
     return true;
 fail:
-    iv_platform_destroy(platform);
+    media_platform_destroy(platform);
     return false;
 }
 
-void iv_platform_destroy(iv_platform_t *platform)
+void media_platform_destroy(media_platform_t *platform)
 {
     hal_input_destroy(&platform->input);
     if(platform->display) lv_display_delete(platform->display);

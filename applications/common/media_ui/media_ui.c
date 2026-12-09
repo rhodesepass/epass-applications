@@ -1,5 +1,6 @@
 #include "media_ui.h"
 #include <stdio.h>
+#include <string.h>
 
 #ifndef FONT_REGISTRY_DIR
 #define FONT_REGISTRY_DIR "/usr/share/fonts/epass"
@@ -49,6 +50,78 @@ lv_obj_t *media_panel(lv_obj_t *parent, lv_color_t color)
     lv_obj_set_style_bg_color(panel, color, 0);
     lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
     return panel;
+}
+
+void media_picker_init(media_picker_t *picker, const media_ui_t *ui, lv_obj_t *parent,
+                       const lv_font_t *font)
+{
+    picker->first = 0;
+    picker->panel = media_panel(parent, ui->surface);
+    lv_obj_set_style_text_font(picker->panel, font, 0);
+    lv_obj_set_style_border_width(picker->panel, media_px(ui, 1), 0);
+    lv_obj_set_style_border_color(picker->panel, ui->neutral, 0);
+    picker->focus = media_panel(picker->panel, ui->accent);
+    for (int i = 0; i < MEDIA_PICKER_ROWS; ++i) {
+        picker->rows[i] = lv_label_create(picker->panel);
+        lv_obj_set_y(picker->rows[i], media_px(ui, i * 34 + 6));
+        lv_obj_set_style_text_font(picker->rows[i], font, 0);
+        lv_obj_set_style_text_align(picker->rows[i], LV_TEXT_ALIGN_CENTER, 0);
+    }
+}
+
+void media_picker_show(media_picker_t *picker, const media_ui_t *ui, int right, int top,
+                       int width, int count, int selected, media_picker_label_t label, void *context)
+{
+    media_visible(picker->panel, count > 0);
+    if (!count) return;
+    picker->first = LV_CLAMP(0, picker->first, LV_MAX(0, count - MEDIA_PICKER_ROWS));
+    if (selected < picker->first) picker->first = selected;
+    if (selected >= picker->first + MEDIA_PICKER_ROWS) picker->first = selected - MEDIA_PICKER_ROWS + 1;
+    lv_obj_set_pos(picker->panel, media_px(ui, right - width), media_px(ui, top));
+    lv_obj_set_size(picker->panel, media_px(ui, width), media_px(ui, 34 * LV_MIN(count, MEDIA_PICKER_ROWS) + 4));
+    lv_obj_set_pos(picker->focus, media_px(ui, 2), media_px(ui, 2 + 34 * (selected - picker->first)));
+    lv_obj_set_size(picker->focus, media_px(ui, width - 6), media_px(ui, 33));
+    for (int i = 0; i < MEDIA_PICKER_ROWS; ++i) {
+        char buffer[48];
+        int item = picker->first + i;
+        lv_obj_set_width(picker->rows[i], media_px(ui, width - 4));
+        lv_obj_set_style_text_color(picker->rows[i], item == selected ? ui->on_accent : ui->text, 0);
+        lv_label_set_text(picker->rows[i], item < count ? label(context, item, buffer, sizeof(buffer)) : "");
+    }
+}
+
+static const char *const key_groups[] = {
+    "abcdef", "ghijkl", "mnopqr", "stuvwx", "yz", "012345", "6789",
+    "/.-_~:", "|&;<>=", "*?$!@#", "()[]{}", "'\"\\%^\x60", ",+"
+};
+
+int media_keyboard_group_count(void)
+{
+    return MEDIA_KEYBOARD_FIRST_GROUP + sizeof(key_groups) / sizeof(key_groups[0]);
+}
+
+int media_keyboard_char_count(int group)
+{
+    return (int)strlen(key_groups[group - MEDIA_KEYBOARD_FIRST_GROUP]);
+}
+
+char media_keyboard_char(int group, int index, bool uppercase)
+{
+    char c = key_groups[group - MEDIA_KEYBOARD_FIRST_GROUP][index];
+    return uppercase && c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c;
+}
+
+const char *media_keyboard_group_label(int group, bool uppercase, char *buffer, size_t size)
+{
+    static const char *const actions[] = {"执行", "空格", "退格", "Tab"};
+    if (group == MEDIA_KEYBOARD_CASE) return uppercase ? "切小写" : "切大写";
+    if (group < MEDIA_KEYBOARD_CASE) return actions[group];
+    if (!size) return "";
+    size_t count = LV_MIN((size_t)media_keyboard_char_count(group), size - 1);
+    for (size_t i = 0; i < count; ++i)
+        buffer[i] = media_keyboard_char(group, (int)i, uppercase);
+    buffer[count] = '\0';
+    return buffer;
 }
 
 void media_ui_init(media_ui_t *ui, int width)

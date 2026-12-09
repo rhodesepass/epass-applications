@@ -14,18 +14,8 @@
 #endif
 
 enum page { GROUPS, CHARS, EDIT, SIZES, SESSION, SCROLL, SERIAL_SETUP, SERIAL_VALUE };
-enum { HISTORY = 128, MAX_COLS = 96, VISIBLE = 7 };
+enum { HISTORY = 128, MAX_COLS = 96 };
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
-static const char *const sets[] = {
-    "abcdef", "ghijkl", "mnopqr", "stuvwx", "yz",
-    "012345", "6789",
-    "/.-_~:", "|&;<>=", "*?$!@#", "()[]{}", "'\"\\%^\x60", ",+"
-};
-enum {
-    ENTER_GROUP, SPACE_GROUP, BACKSPACE_GROUP, TAB_GROUP, CASE_ITEM, FIRST_SET,
-    GROUP_COUNT = FIRST_SET + COUNT(sets)
-};
-static const char *const actions[] = {"执行", "空格", "退格", "Tab"};
 static const char *const edits[] = {
     "左移", "右移", "上一条", "下一条", "Ctrl-C", "Ctrl-D", "Esc"
 };
@@ -85,12 +75,13 @@ static ebook_platform_t platform;
 static media_ui_t ui;
 static VTerm *vt;
 static VTermScreen *screen;
-static lv_obj_t *grid, *picker, *focus, *choices[VISIBLE], *status, *title;
+static lv_obj_t *grid, *status, *title;
+static media_picker_t picker;
 static lv_font_t *font, *fallback_font, *menu_font;
 static int baseline;
 static VTermScreenCell history[HISTORY][MAX_COLS];
 static int head, lines, offset, rows, cols, cw, ch;
-static int size_index = 2, index_in_page, group = ENTER_GROUP, first_visible;
+static int size_index = 2, index_in_page, group = MEDIA_KEYBOARD_ENTER;
 static enum page page = SCROLL;
 static int dirty_first, dirty_end;
 static bool uppercase, cursor_visible = true;
@@ -282,25 +273,21 @@ static bool set_size(int i)
 static int count(void)
 {
     switch (page) {
-    case CHARS: return (int)strlen(sets[group - FIRST_SET]);
+    case CHARS: return media_keyboard_char_count(group);
     case EDIT: return COUNT(edits);
     case SIZES: return COUNT(sizes);
     case SESSION: return COUNT(session_items);
     case SERIAL_SETUP: return COUNT(fields) + 1;
     case SERIAL_VALUE: return value_count(field);
-    default: return GROUP_COUNT;
+    default: return media_keyboard_group_count();
     }
 }
 
-static char character(char c)
+static const char *option(void *context, int i, char *buf, size_t len)
 {
-    return uppercase && c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c;
-}
-
-static const char *option(int i, char *buf, size_t len)
-{
+    (void)context;
     switch (page) {
-    case CHARS: snprintf(buf, len, "%c", character(sets[group - FIRST_SET][i])); return buf;
+    case CHARS: snprintf(buf, len, "%c", media_keyboard_char(group, i, uppercase)); return buf;
     case SIZES: snprintf(buf, len, "%d px", sizes[i]); return buf;
     case EDIT: return edits[i];
     case SESSION: return i == MENU_SERIAL ? (session_is_serial() ? "关闭串口" : "打开串口") : session_items[i];
@@ -309,35 +296,15 @@ static const char *option(int i, char *buf, size_t len)
         snprintf(buf,len,"%s    %s",fields[i].label,setting_label(i,serial_values[i]));
         return buf;
     case SERIAL_VALUE: return setting_label(field,i);
-    default:
-        if (i == CASE_ITEM) return uppercase ? "切小写" : "切大写";
-        if (i < CASE_ITEM) return actions[i];
-        snprintf(buf, len, "%s", sets[i - FIRST_SET]);
-        for (char *p = buf; *p; ++p) *p = character(*p);
-        return buf;
+    default: return media_keyboard_group_label(i, uppercase, buf, len);
     }
 }
 
 static void refresh(void)
 {
-    media_visible(picker, page != SCROLL);
-    int n = count();
     bool setup = page == SERIAL_SETUP || page == SERIAL_VALUE;
-    int width = setup ? 196 : 97;
-    first_visible = LV_CLAMP(0, first_visible, LV_MAX(0,n - VISIBLE));
-    if (index_in_page < first_visible) first_visible = index_in_page;
-    if (index_in_page >= first_visible + VISIBLE) first_visible = index_in_page - VISIBLE + 1;
-    lv_obj_set_pos(picker,px(346-width),px(112));
-    lv_obj_set_size(picker,px(width),px(34 * LV_MIN(n,VISIBLE) + 4));
-    lv_obj_set_pos(focus,px(2),px(2 + 34*(index_in_page-first_visible)));
-    lv_obj_set_size(focus,px(width-6),px(33));
-    for (int i = 0; i < VISIBLE && page != SCROLL; ++i) {
-        char buf[48];
-        int item = first_visible + i;
-        lv_obj_set_width(choices[i],px(width-4));
-        lv_obj_set_style_text_color(choices[i],item == index_in_page ? ui.on_accent : ui.text,0);
-        lv_label_set_text(choices[i],item < n ? option(item,buf,sizeof(buf)) : "");
-    }
+    media_picker_show(&picker, &ui, 346, 112, setup ? 196 : 97, page == SCROLL ? 0 : count(),
+                      index_in_page, option, NULL);
     if (page == SCROLL) lv_label_set_text(status, offset ? "回看   ·   向下滑回到最新   ·   轻触会话" : "跟随输出   ·   上滑回看   ·   轻触会话");
     else if (setup) lv_label_set_text(status, page == SERIAL_SETUP ? "串口设置   ·   轻触选择" : fields[field].label);
     else lv_label_set_text_fmt(status, "%s   ·   %d px   ·   长按%s",
@@ -345,7 +312,7 @@ static void refresh(void)
         page == SESSION ? "会话" : "输入", sizes[size_index], page == SESSION ? "看输出" : "返回");
 }
 
-static void go(enum page next, int i) { page = next; index_in_page = i; first_visible = 0; refresh(); }
+static void go(enum page next, int i) { page = next; index_in_page = i; picker.first = 0; refresh(); }
 
 static void input(media_action_t action)
 {
@@ -379,12 +346,17 @@ static void input(media_action_t action)
     switch (page) {
     case GROUPS:
         group = i;
-        if (i == CASE_ITEM) { uppercase = !uppercase; group = FIRST_SET; go(GROUPS,group); break; }
-        if (i >= FIRST_SET) go(CHARS, 0);
-        else if (i == SPACE_GROUP) vterm_keyboard_unichar(vt, ' ', VTERM_MOD_NONE);
-        else vterm_keyboard_key(vt, i == ENTER_GROUP ? VTERM_KEY_ENTER : i == BACKSPACE_GROUP ? VTERM_KEY_BACKSPACE : VTERM_KEY_TAB, VTERM_MOD_NONE);
+        if (i == MEDIA_KEYBOARD_CASE) {
+            uppercase = !uppercase;
+            group = MEDIA_KEYBOARD_FIRST_GROUP;
+            go(GROUPS, group);
+        } else if (i >= MEDIA_KEYBOARD_FIRST_GROUP) go(CHARS, 0);
+        else if (i == MEDIA_KEYBOARD_SPACE) vterm_keyboard_unichar(vt, ' ', VTERM_MOD_NONE);
+        else vterm_keyboard_key(vt, i == MEDIA_KEYBOARD_ENTER ? VTERM_KEY_ENTER :
+                                i == MEDIA_KEYBOARD_BACKSPACE ? VTERM_KEY_BACKSPACE : VTERM_KEY_TAB,
+                                VTERM_MOD_NONE);
         break;
-    case CHARS: vterm_keyboard_unichar(vt, character(sets[group-FIRST_SET][i]), VTERM_MOD_NONE); break;
+    case CHARS: vterm_keyboard_unichar(vt, media_keyboard_char(group, i, uppercase), VTERM_MOD_NONE); break;
     case EDIT:
         if (i < 4) vterm_keyboard_key(vt, keys[i], VTERM_MOD_NONE);
         else if (i < 6) vterm_keyboard_unichar(vt, i == 4 ? 'c' : 'd', VTERM_MOD_CTRL);
@@ -541,20 +513,7 @@ int main(int argc, char **argv)
     lv_obj_add_event_cb(grid, draw_grid, LV_EVENT_DRAW_MAIN, NULL);
     status = label(root, 6, 0, ui.text);
     lv_obj_align(status, LV_ALIGN_BOTTOM_LEFT, px(6), -px(3));
-    picker = media_panel(root, ui.surface);
-    lv_obj_set_style_text_font(picker, menu_font, 0);
-    lv_obj_set_pos(picker, px(249), px(142));
-    lv_obj_set_size(picker, px(97), px(180));
-    lv_obj_set_style_border_width(picker, px(1), 0);
-    lv_obj_set_style_border_color(picker, ui.neutral, 0);
-    focus = media_panel(picker, ui.accent);
-    lv_obj_set_pos(focus, px(2), px(72));
-    lv_obj_set_size(focus, px(91), px(35));
-    for (int i = 0; i < VISIBLE; ++i) {
-        choices[i] = label(picker, 0, i * 34 + 6, ui.text);
-        lv_obj_set_width(choices[i], px(94));
-        lv_obj_set_style_text_align(choices[i], LV_TEXT_ALIGN_CENTER, 0);
-    }
+    media_picker_init(&picker, &ui, root, menu_font);
     refresh();
     hal_run(tick, NULL);
     result = 0;
