@@ -1,7 +1,8 @@
 # epass_applications
 
-F1C200s 电子通行证(360×640 竖屏、4 物理键)的应用仓库。每个应用是独立进程,
-**一套源码两个目标**:epass 真机(DRM/evdev,交叉编译)和浏览器 wasm(emcc)。
+应用源码覆盖 D1s、F1C 和浏览器 wasm，设备端应用独立运行。eprv 使用 D1s；
+修改应用安装、启动或平台接口时同步更新[工作区应用开发文档](../docs/applications.md)。
+以下 ARM 打包命令用于 F1C，eprv 上板使用 Buildroot 的 `epntool sync-apps --only <应用名>`。
 
 ## 结构
 
