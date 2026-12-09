@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "app_ver": 1,
+  "name": "经典游戏",
+  "uuid": "c4f8a21e-7b3d-49c0-9e52-81a6f30b4d92",
+  "description": "俄罗斯方块、2048、贪吃蛇与 Flappy Bird 合集，适配触摸条操作。",
+  "icon": "icon.png",
+  "executable": {
+    "file": "classic_games"
+  },
+  "type": "fg",
+  "screens": ["360x640", "720x1280"]
+}

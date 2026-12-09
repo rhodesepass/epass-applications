@@ -44,6 +44,8 @@ void tetris_init(tetris_game_t *game, uint32_t seed);
 bool tetris_move(tetris_game_t *game, int dx);
 bool tetris_rotate(tetris_game_t *game);
 bool tetris_soft_drop(tetris_game_t *game);
+int tetris_hard_drop(tetris_game_t *game);
+int tetris_ghost_y(const tetris_game_t *game);
 void tetris_tick(tetris_game_t *game, uint32_t elapsed_ms);
 
 bool tetris_piece_has_cell(tetromino_t type, int rotation, int x, int y);

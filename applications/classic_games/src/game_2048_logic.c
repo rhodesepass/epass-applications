@@ -1,4 +1,4 @@
-#include "logic.h"
+#include "game_2048_logic.h"
 
 #include <stddef.h>
 #include <string.h>

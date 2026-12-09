@@ -1,4 +1,4 @@
-#include "logic.h"
+#include "snake_logic.h"
 
 #include <string.h>
 

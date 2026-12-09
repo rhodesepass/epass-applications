@@ -178,3 +178,26 @@ void game_draw_number(game_framebuffer_t *fb, int x, int y, int value,
     snprintf(text, sizeof(text), "%d", value);
     game_draw_text(fb, x, y, text, scale, argb);
 }
+
+void game_draw_slider_feedback(game_framebuffer_t *fb,
+                               const game_slider_state_t *slider)
+{
+    if(!fb || !slider || !slider->down) return;
+    const int track_x = GAME_LOGICAL_WIDTH - 6;
+    const int track_y = 40;
+    const int track_w = 4;
+    const int track_h = 560;
+    game_draw_rect(fb, track_x, track_y, track_w, track_h, 0xff1e293b);
+    if(slider->hold_progress > 0) {
+        unsigned prog = slider->hold_progress > 100 ? 100 : slider->hold_progress;
+        int fill_h = (int)(track_h * prog / 100);
+        uint32_t fill_col = prog >= 75 ? 0xffff5252 : 0xffff9838;
+        game_draw_rect(fb, track_x, track_y + track_h - fill_h,
+                       track_w, fill_h, fill_col);
+    }
+    int pos = slider->position;
+    if(pos < 0) pos = 0;
+    if(pos > 1023) pos = 1023;
+    int cy = track_y + pos * track_h / 1023;
+    game_draw_rect(fb, track_x - 2, cy - 10, track_w + 3, 20, 0xff64d8ff);
+}

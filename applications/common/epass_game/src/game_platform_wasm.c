@@ -191,6 +191,20 @@ bool game_input_has_slider(const game_platform_t *platform)
     return false;
 }
 
+void game_input_set_slider_step(game_platform_t *platform, int step)
+{
+    (void)platform;
+    (void)step;
+}
+
+bool game_input_slider_state(const game_platform_t *platform,
+                             game_slider_state_t *state)
+{
+    (void)platform;
+    if(state) memset(state, 0, sizeof(*state));
+    return false;
+}
+
 void game_input_set_repeat(game_platform_t *platform, uint32_t delay_ms,
                            uint32_t interval_ms)
 {
@@ -215,6 +229,11 @@ bool game_key_pressed(const game_platform_t *platform, game_key_t key)
 {
     game_platform_impl_t *impl = get_impl(platform);
     return impl && key_flag(impl->pressed, key);
+}
+
+int game_key_press_count(const game_platform_t *platform, game_key_t key)
+{
+    return game_key_pressed(platform, key) ? 1 : 0;
 }
 
 bool game_key_repeated(const game_platform_t *platform, game_key_t key)

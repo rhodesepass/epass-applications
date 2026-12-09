@@ -24,9 +24,11 @@ typedef struct {
     bool layer_ready;
     bool down[GAME_KEY_COUNT];
     bool pressed[GAME_KEY_COUNT];
+    int press_count[GAME_KEY_COUNT];
     bool repeated[GAME_KEY_COUNT];
     uint64_t next_repeat[GAME_KEY_COUNT];
     uint32_t repeat_delay, repeat_interval;
+    game_slider_state_t slider;
 } game_platform_impl_t;
 
 static game_platform_impl_t *get_impl(const game_platform_t *platform)
@@ -90,6 +92,7 @@ bool game_platform_init_ex(game_platform_t *platform,
         log_error("no /dev/input/event* with nav keys found");
         goto fail;
     }
+    impl->input.suppress_scroll_after_hold = true;
     return true;
 fail:
     game_platform_destroy(platform);
@@ -162,7 +165,10 @@ void game_input_update(game_platform_t *platform)
     hal_input_event_t ev;
     if(!impl) return;
     memset(impl->pressed, 0, sizeof(impl->pressed));
+    memset(impl->press_count, 0, sizeof(impl->press_count));
     memset(impl->repeated, 0, sizeof(impl->repeated));
+    impl->slider.pressed = false;
+    impl->slider.released = false;
     uint64_t now = game_monotonic_ms();
     while(hal_input_next_event(&impl->input, &ev)) {
         /* HAL_KEY_UP/DOWN/CONFIRM/CANCEL 与 GAME_KEY_UP/DOWN/OK/BACK 同序。
@@ -170,12 +176,38 @@ void game_input_update(game_platform_t *platform)
         int key = (int)ev.key;
         if(ev.repeat) continue;
         if(ev.pressed) {
-            if(!impl->down[key]) impl->pressed[key] = true;
+            if(!impl->down[key]) {
+                impl->pressed[key] = true;
+                impl->press_count[key]++;
+            }
             impl->down[key] = true;
             impl->next_repeat[key] = now + impl->repeat_delay;
         } else {
             impl->down[key] = false;
         }
+    }
+    hal_input_touch_event_t tev;
+    while(hal_input_next_touch(&impl->input, &tev)) {
+        if(tev.down) {
+            if(!impl->slider.down) {
+                impl->slider.pressed = true;
+                impl->slider.start_position = tev.x;
+            }
+            impl->slider.down = true;
+            impl->slider.position = tev.x;
+        } else {
+            if(impl->slider.down) impl->slider.released = true;
+            impl->slider.down = false;
+            impl->slider.position = tev.x;
+        }
+    }
+    int fb_pos = 0;
+    unsigned fb_prog = 0;
+    if(hal_input_slider_feedback(&impl->input, &fb_pos, &fb_prog)) {
+        impl->slider.position = fb_pos;
+        impl->slider.hold_progress = fb_prog;
+    } else {
+        impl->slider.hold_progress = 0;
     }
     for(int key = 0; key < GAME_KEY_COUNT; key++) {
         if(impl->down[key] && now >= impl->next_repeat[key]) {
@@ -191,6 +223,25 @@ bool game_input_has_slider(const game_platform_t *platform)
 {
     game_platform_impl_t *impl = get_impl(platform);
     return impl && hal_input_has_slider(&impl->input);
+}
+
+void game_input_set_slider_step(game_platform_t *platform, int step)
+{
+    game_platform_impl_t *impl = get_impl(platform);
+    if(!impl) return;
+    impl->input.slider_step = step > 0 ? step : 0;
+}
+
+bool game_input_slider_state(const game_platform_t *platform,
+                             game_slider_state_t *state)
+{
+    game_platform_impl_t *impl = get_impl(platform);
+    if(!impl || !state || !hal_input_has_slider(&impl->input)) {
+        if(state) memset(state, 0, sizeof(*state));
+        return false;
+    }
+    *state = impl->slider;
+    return true;
 }
 
 void game_input_set_repeat(game_platform_t *platform, uint32_t delay_ms,
@@ -217,6 +268,13 @@ bool game_key_pressed(const game_platform_t *platform, game_key_t key)
 {
     game_platform_impl_t *impl = get_impl(platform);
     return impl && key_flag(impl->pressed, key);
+}
+
+int game_key_press_count(const game_platform_t *platform, game_key_t key)
+{
+    game_platform_impl_t *impl = get_impl(platform);
+    if(!impl || key < 0 || key >= GAME_KEY_COUNT) return 0;
+    return impl->press_count[key];
 }
 
 bool game_key_repeated(const game_platform_t *platform, game_key_t key)

@@ -1,4 +1,4 @@
-#include "logic.h"
+#include "tetris_logic.h"
 
 #include <string.h>
 
@@ -186,6 +186,35 @@ bool tetris_soft_drop(tetris_game_t *game)
     game->score++;
     game->fall_accumulator_ms = 0;
     return true;
+}
+
+int tetris_hard_drop(tetris_game_t *game)
+{
+    if(!game || game->game_over)
+        return 0;
+    int dropped = 0;
+    while(step_down(game)) {
+        dropped++;
+        game->score += 2;
+    }
+    lock_piece(game);
+    return dropped;
+}
+
+int tetris_ghost_y(const tetris_game_t *game)
+{
+    if(!game || game->game_over)
+        return 0;
+    tetris_piece_t ghost = game->active;
+    while(piece_fits(game, &(tetris_piece_t){
+              .type = ghost.type,
+              .rotation = ghost.rotation,
+              .x = ghost.x,
+              .y = ghost.y + 1
+          })) {
+        ghost.y++;
+    }
+    return ghost.y;
 }
 
 uint32_t tetris_drop_interval_ms(const tetris_game_t *game)

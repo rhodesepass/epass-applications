@@ -64,13 +64,26 @@ void game_run(game_platform_t *platform, game_tick_fn tick, void *userdata);
    sleep 在浏览器里只能忙等)。 */
 void game_platform_idle(game_platform_t *platform, uint32_t ms);
 
+typedef struct {
+    bool down;              /* currently touching the slider */
+    bool pressed;           /* touch contact started this tick */
+    bool released;          /* touch contact ended this tick */
+    int position;           /* normalized 0..1023 (top..bottom) */
+    int start_position;     /* normalized 0..1023 where contact started */
+    unsigned hold_progress; /* 0..100 progress toward hold-to-exit */
+} game_slider_state_t;
+
 /* Drain nonblocking evdev input and update edge/repeat state once per tick. */
 void game_input_update(game_platform_t *platform);
 bool game_input_has_slider(const game_platform_t *platform);
+void game_input_set_slider_step(game_platform_t *platform, int step);
+bool game_input_slider_state(const game_platform_t *platform,
+                             game_slider_state_t *state);
 void game_input_set_repeat(game_platform_t *platform,
                            uint32_t delay_ms, uint32_t interval_ms);
 bool game_key_down(const game_platform_t *platform, game_key_t key);
 bool game_key_pressed(const game_platform_t *platform, game_key_t key);
+int game_key_press_count(const game_platform_t *platform, game_key_t key);
 bool game_key_repeated(const game_platform_t *platform, game_key_t key);
 
 /* Physical-pixel drawing; all functions clip to the framebuffer. */
@@ -87,6 +100,8 @@ void game_draw_text(game_framebuffer_t *fb, int x, int y, const char *text,
                     int scale, uint32_t argb);
 void game_draw_number(game_framebuffer_t *fb, int x, int y, int value,
                       int scale, uint32_t argb);
+void game_draw_slider_feedback(game_framebuffer_t *fb,
+                               const game_slider_state_t *slider);
 int game_logical_x(const game_framebuffer_t *fb, int x);
 int game_logical_y(const game_framebuffer_t *fb, int y);
 
