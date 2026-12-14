@@ -28,6 +28,7 @@ target_compile_options(${APPLICATION_NAME} PRIVATE
     ${FREETYPE_CFLAGS_OTHER}
 )
 target_link_libraries(${APPLICATION_NAME} PRIVATE
+    epass_app
     classic_games_logic
     epass_game
     epass_fonts

@@ -2,21 +2,12 @@
 #include "epass_game.h"
 #include "games.h"
 
-#include <signal.h>
+#include "epass/app.h"
+#include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-
-#define SCORES_PATH "/root/.epass/classic_games.scores"
-
-static volatile sig_atomic_t running = 1;
-
-static void stop_running(int signo)
-{
-    (void)signo;
-    running = 0;
-}
 
 typedef struct {
     game_platform_t platform;
@@ -33,7 +24,9 @@ typedef struct {
 
 static void load_scores(int scores[CG_GAME_COUNT])
 {
-    FILE *f = fopen(SCORES_PATH, "r");
+    char path[PATH_MAX];
+    if(!epass_data_path(path, sizeof(path), "scores")) return;
+    FILE *f = fopen(path, "r");
     if(!f) return;
     for(int i = 0; i < CG_GAME_COUNT; i++) {
         int v = 0;
@@ -44,7 +37,9 @@ static void load_scores(int scores[CG_GAME_COUNT])
 
 static void save_scores(const int scores[CG_GAME_COUNT])
 {
-    FILE *f = fopen(SCORES_PATH, "w");
+    char path[PATH_MAX];
+    if(!epass_data_path(path, sizeof(path), "scores")) return;
+    FILE *f = fopen(path, "w");
     if(!f) return;
     for(int i = 0; i < CG_GAME_COUNT; i++) fprintf(f, "%d\n", scores[i]);
     fclose(f);
@@ -157,7 +152,6 @@ static bool tick(void *userdata)
     classic_games_app_t *app = userdata;
     game_slider_state_t slider = {0};
 
-    if(!running) return false;
     game_input_update(&app->platform);
     bool has_slider = game_input_slider_state(&app->platform, &slider);
 
@@ -234,12 +228,11 @@ static bool tick(void *userdata)
     return true;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     static classic_games_app_t app;
 
-    signal(SIGINT, stop_running);
-    signal(SIGTERM, stop_running);
+    if(!epass_init(argc, argv)) return 1;
     if(!game_platform_init(&app.platform)) {
         fprintf(stderr, "classic_games: platform initialization failed\n");
         return 1;

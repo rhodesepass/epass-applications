@@ -503,6 +503,8 @@ static void *mp_pacer_thread(void *arg)
         }
         hal_display_enqueue_display_item(mp->hal_display,
                                          HAL_DISPLAY_LAYER_VIDEO, item);
+        if (mp->stream && !atomic_exchange(&mp->stream->started, 1))
+            fprintf(stderr, "stream first frame queued %u/%u\n", atomic_load(&mp->stream->available), mp->stream->length);
         atomic_store(&mp->step_one, 0);
     }
 out:
@@ -526,6 +528,11 @@ static void *mp_decode_thread(void *arg)
     int out;
 
     while (!mp_stop_requested(mp)) {
+        if (atomic_load(&mp->exhausted)) {
+            mp_reclaim_free_items(mp);
+            usleep(5000);
+            continue;
+        }
         if (atomic_load(&mp->seek_pending)) {
             mp_do_seek(mp);
             continue;
@@ -543,6 +550,10 @@ static void *mp_decode_thread(void *arg)
                 p->pending_flush = false;
                 if (p->wrap_pending) {
                     p->wrap_pending = false;
+                    if (mp->stream) {
+                        atomic_store(&mp->exhausted, true);
+                        continue;
+                    }
                     p->seek_base_ms = 0;
                 }
             }
@@ -710,7 +721,7 @@ static int mp_prepare_and_spawn(mediaplayer_t *mp, unsigned volume)
         goto error;
     srgnvdec_playback_set_volume(p->playback, volume);
     log_info("audio: %s", srgnvdec_playback_has_audio(p->playback) ?
-             "AAC-LC, card 0 device 0" : "video only");
+             "AAC, card 0 device 0" : "video only");
     if (spsc_bq_init(&p->retired_q, VDEC_PP_MAX_FRAMES) != 0)
         goto error;
     p->retired_q_ready = true;

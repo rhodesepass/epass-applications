@@ -25,6 +25,7 @@ target_compile_definitions(${APPLICATION_NAME} PRIVATE
 )
 
 target_link_libraries(${APPLICATION_NAME} PRIVATE
+    epass_app
     hal_display
     media_ui
     lvgl
@@ -48,7 +49,7 @@ if(BUILD_TESTING)
     src/player/media_compat.c
   )
   target_compile_features(video_player_media_test PRIVATE c_std_11)
-  target_compile_options(video_player_media_test PRIVATE -Wall -Wextra -Wpedantic)
+  target_compile_options(video_player_media_test PRIVATE -UNDEBUG -Wall -Wextra -Wpedantic)
   target_include_directories(video_player_media_test PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src)
   get_target_property(_vp_srgnvdec_defs srgnvdec::srgnvdec INTERFACE_COMPILE_DEFINITIONS)

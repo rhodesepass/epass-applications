@@ -8,6 +8,5 @@
   "executable": {
     "file": "classic_games"
   },
-  "type": "fg",
-  "screens": ["360x640", "720x1280"]
+  "type": "fg"
 }

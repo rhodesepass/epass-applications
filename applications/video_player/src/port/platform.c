@@ -1,5 +1,6 @@
 #include "platform.h"
 #include "config.h"
+#include "epass/app.h"
 
 #include <fcntl.h>
 #include <stdio.h>
@@ -71,29 +72,15 @@ fail:
     return false;
 }
 
-#define VOLUME_FILE "/root/.epass/.video_player_volume"
-
 int vp_volume_load(void)
 {
-    FILE *file = fopen(VOLUME_FILE, "r");
-    int value = 100;
-    if (file) {
-        if (fscanf(file, "%d", &value) != 1 || value < 0 || value > 100) value = 100;
-        fclose(file);
-    }
-    return value;
+    int volume = epass_get_int("volume", 100);
+    return volume >= 0 && volume <= 100 ? volume : 100;
 }
 
 void vp_volume_save(int value)
 {
-    char temp[] = VOLUME_FILE ".XXXXXX";
-    int fd = mkstemp(temp);
-    if (fd < 0) { perror("volume"); return; }
-    bool written = dprintf(fd, "%d\n", value) > 0;
-    if (close(fd) || !written || rename(temp, VOLUME_FILE)) {
-        perror("volume");
-        unlink(temp);
-    }
+    if(!epass_set_int("volume", value)) fprintf(stderr, "volume save failed\n");
 }
 
 #define BACKLIGHT "/sys/class/backlight/backlight/"

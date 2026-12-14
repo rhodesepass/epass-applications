@@ -9,6 +9,5 @@
     "file": "video_player"
   },
   "type": "fg_ext",
-  "extensions": [".mp4"],
-  "screens": ["360x640", "480x854", "720x1280"]
+  "extensions": [".mp4"]
 }

@@ -51,7 +51,8 @@ static int find_rotator(char *path, size_t path_len)
         fd = open(candidate, O_RDWR | O_CLOEXEC);
         if(fd < 0) continue;
         memset(&cap, 0, sizeof(cap));
-        if(ioctl(fd, VIDIOC_QUERYCAP, &cap) == 0 &&
+        /* musl 的 ioctl 请求参数是 int，V4L2 请求码的最高位也属于编码。 */
+        if(ioctl(fd, (int)VIDIOC_QUERYCAP, &cap) == 0 &&
            strcmp((const char *)cap.card, "sun8i-rotate") == 0) {
             snprintf(path, path_len, "%s", candidate);
             close(fd);
@@ -73,7 +74,7 @@ static int set_fmt(int fd, unsigned type, unsigned w, unsigned h, unsigned pixfm
     fmt.fmt.pix.height = h;
     fmt.fmt.pix.pixelformat = pixfmt;
     fmt.fmt.pix.field = V4L2_FIELD_NONE;
-    if(ioctl(fd, VIDIOC_S_FMT, &fmt) < 0) {
+    if(ioctl(fd, (int)VIDIOC_S_FMT, &fmt) < 0) {
         fprintf(stderr, "epniccc: S_FMT %u: %s\n", type, strerror(errno));
         return -1;
     }
@@ -93,7 +94,7 @@ static int reqbufs(int fd, unsigned type, unsigned memory, unsigned count)
     req.count = count;
     req.type = type;
     req.memory = memory;
-    if(ioctl(fd, VIDIOC_REQBUFS, &req) < 0 || (count && req.count < count)) {
+    if(ioctl(fd, (int)VIDIOC_REQBUFS, &req) < 0 || (count && req.count < count)) {
         fprintf(stderr, "epniccc: REQBUFS %u: %s\n", type, strerror(errno));
         return -1;
     }
@@ -158,19 +159,19 @@ bool scanout_open(hal_display_t *display, int screen_w, int screen_h)
     /* 角度必须在 CAPTURE REQBUFS 之前设，之后 G_FMT 才是旋转后的尺寸。 */
     memset(&ctrl, 0, sizeof(ctrl));
     ctrl.id = V4L2_CID_HFLIP;
-    ioctl(g_v4l, VIDIOC_S_CTRL, &ctrl);
+    ioctl(g_v4l, (int)VIDIOC_S_CTRL, &ctrl);
     ctrl.id = V4L2_CID_VFLIP;
-    ioctl(g_v4l, VIDIOC_S_CTRL, &ctrl);
+    ioctl(g_v4l, (int)VIDIOC_S_CTRL, &ctrl);
     ctrl.id = V4L2_CID_ROTATE;
     ctrl.value = SCANOUT_ROTATE;
-    if(ioctl(g_v4l, VIDIOC_S_CTRL, &ctrl) < 0) {
+    if(ioctl(g_v4l, (int)VIDIOC_S_CTRL, &ctrl) < 0) {
         fprintf(stderr, "epniccc: rotate %d: %s\n", SCANOUT_ROTATE, strerror(errno));
         goto fail;
     }
 
     memset(&cfmt, 0, sizeof(cfmt));
     cfmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-    if(ioctl(g_v4l, VIDIOC_G_FMT, &cfmt) < 0) goto fail;
+    if(ioctl(g_v4l, (int)VIDIOC_G_FMT, &cfmt) < 0) goto fail;
     g_cap_w = cfmt.fmt.pix.width;
     g_cap_h = cfmt.fmt.pix.height;
     g_cap_bpl = cfmt.fmt.pix.bytesperline;
@@ -188,7 +189,7 @@ bool scanout_open(hal_display_t *display, int screen_w, int screen_h)
         buf.type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
         buf.memory = V4L2_MEMORY_MMAP;
         buf.index = 0;
-        if(ioctl(g_v4l, VIDIOC_QUERYBUF, &buf) < 0) goto fail;
+        if(ioctl(g_v4l, (int)VIDIOC_QUERYBUF, &buf) < 0) goto fail;
         g_src_map = buf.length;
         g_src = mmap(NULL, buf.length, PROT_READ | PROT_WRITE, MAP_SHARED, g_v4l,
                      buf.m.offset);
@@ -207,7 +208,7 @@ bool scanout_open(hal_display_t *display, int screen_w, int screen_h)
         buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         buf.memory = V4L2_MEMORY_MMAP;
         buf.index = (unsigned)i;
-        if(ioctl(g_v4l, VIDIOC_QUERYBUF, &buf) < 0) goto fail;
+        if(ioctl(g_v4l, (int)VIDIOC_QUERYBUF, &buf) < 0) goto fail;
         g_cap[i].map = mmap(NULL, buf.length, PROT_READ | PROT_WRITE, MAP_SHARED,
                             g_v4l, buf.m.offset);
         if(g_cap[i].map == MAP_FAILED) {
@@ -219,7 +220,7 @@ bool scanout_open(hal_display_t *display, int screen_w, int screen_h)
         exp.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         exp.index = (unsigned)i;
         exp.flags = O_CLOEXEC;
-        if(ioctl(g_v4l, VIDIOC_EXPBUF, &exp) < 0) goto fail;
+        if(ioctl(g_v4l, (int)VIDIOC_EXPBUF, &exp) < 0) goto fail;
         g_cap[i].dmabuf = exp.fd;
         if(import_fb(exp.fd, g_cap_w, g_cap_h, g_cap_bpl, &g_cap[i].fb,
                      &g_cap[i].gem) != 0) {
@@ -230,9 +231,9 @@ bool scanout_open(hal_display_t *display, int screen_w, int screen_h)
 
     {
         enum v4l2_buf_type type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
-        if(ioctl(g_v4l, VIDIOC_STREAMON, &type) < 0) goto fail;
+        if(ioctl(g_v4l, (int)VIDIOC_STREAMON, &type) < 0) goto fail;
         type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-        if(ioctl(g_v4l, VIDIOC_STREAMON, &type) < 0) goto fail;
+        if(ioctl(g_v4l, (int)VIDIOC_STREAMON, &type) < 0) goto fail;
         g_streaming = true;
     }
     return true;
@@ -249,9 +250,9 @@ void scanout_close(void)
     g_video_on = false;
     if(g_v4l >= 0 && g_streaming) {
         enum v4l2_buf_type type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
-        ioctl(g_v4l, VIDIOC_STREAMOFF, &type);
+        ioctl(g_v4l, (int)VIDIOC_STREAMOFF, &type);
         type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-        ioctl(g_v4l, VIDIOC_STREAMOFF, &type);
+        ioctl(g_v4l, (int)VIDIOC_STREAMOFF, &type);
         g_streaming = false;
     }
     if(g_display) {
@@ -293,24 +294,24 @@ static int queue_rotate(int cap_index)
     buf.memory = V4L2_MEMORY_MMAP;
     buf.index = 0;
     buf.bytesused = g_src_size;
-    if(ioctl(g_v4l, VIDIOC_QBUF, &buf) < 0) return -1;
+    if(ioctl(g_v4l, (int)VIDIOC_QBUF, &buf) < 0) return -1;
 
     memset(&buf, 0, sizeof(buf));
     buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     buf.memory = V4L2_MEMORY_MMAP;
     buf.index = (unsigned)cap_index;
-    if(ioctl(g_v4l, VIDIOC_QBUF, &buf) < 0) return -1;
+    if(ioctl(g_v4l, (int)VIDIOC_QBUF, &buf) < 0) return -1;
 
     memset(&buf, 0, sizeof(buf));
     buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     buf.memory = V4L2_MEMORY_MMAP;
-    if(ioctl(g_v4l, VIDIOC_DQBUF, &buf) < 0) return -1;
+    if(ioctl(g_v4l, (int)VIDIOC_DQBUF, &buf) < 0) return -1;
     if(buf.flags & V4L2_BUF_FLAG_ERROR) return -1;
 
     memset(&buf, 0, sizeof(buf));
     buf.type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
     buf.memory = V4L2_MEMORY_MMAP;
-    if(ioctl(g_v4l, VIDIOC_DQBUF, &buf) < 0) return -1;
+    if(ioctl(g_v4l, (int)VIDIOC_DQBUF, &buf) < 0) return -1;
     return (buf.flags & V4L2_BUF_FLAG_ERROR) ? -1 : 0;
 }
 

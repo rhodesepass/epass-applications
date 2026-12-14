@@ -8,21 +8,13 @@
 #include "scene.h"
 #include "scanout.h"
 
-#include <signal.h>
+#include "epass/app.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
-static volatile sig_atomic_t g_running = 1;
-
 enum { PAL_MS = 20, LOGO_FIELDS = 120, SIDE_W = 128, SIDE_H = 512 };
-
-static void on_signal(int signo)
-{
-    (void)signo;
-    g_running = 0;
-}
 
 static uint64_t monotonic_us(void)
 {
@@ -78,13 +70,12 @@ static void audio_line(char *out, size_t n)
              status.row);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     hal_display_t display;
     hal_buffer_t ui[3];
     hal_input_t input;
     uint16_t *logo = NULL, *sides = NULL;
-    struct sigaction action = {0};
     int screen_w = 0, screen_h = 0;
     int ui_i = 0;
     static scene_t scene;
@@ -94,10 +85,7 @@ int main(void)
     uint64_t wall0 = 0;
     FILE *profile = NULL;
 
-    action.sa_handler = on_signal;
-    sigemptyset(&action.sa_mask);
-    sigaction(SIGINT, &action, NULL);
-    sigaction(SIGTERM, &action, NULL);
+    if(!epass_init(argc, argv)) return 1;
 
     memset(&display, 0, sizeof(display));
     memset(ui, 0, sizeof(ui));
@@ -148,7 +136,7 @@ int main(void)
     wall0 = monotonic_us();
     uint64_t first_vblank = 0, stamp = 0, loop_tick = 0;
     bool synced = drmCrtcGetSequence(display.fd, display.crtc_id, &first_vblank, &stamp) == 0;
-    while(g_running) {
+    while(epass_running()) {
         hal_input_event_t ev;
         uint64_t vblank;
         uint64_t now = monotonic_us();
@@ -174,12 +162,12 @@ int main(void)
         if(input_ok) {
             while(hal_input_next_event(&input, &ev)) {
                 if(ev.key == HAL_KEY_CANCEL && ev.pressed && !ev.repeat) {
-                    g_running = 0;
+                    epass_exit();
                     break;
                 }
             }
         }
-        if(!g_running) break;
+        if(!epass_running()) break;
 
         if(field < opening_start) {
             hud_particle_title(src, pitch, scene_pal_field(field));

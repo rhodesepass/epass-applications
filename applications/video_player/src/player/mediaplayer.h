@@ -18,6 +18,7 @@
 #include <stdatomic.h>
 
 #include "hal_display.h"
+#include "epass/stream.h"
 
 #define MEDIAPLAYER_DECODER_ERROR  (1 << 1)
 #define MEDIAPLAYER_DECODER_EXIT   (1 << 4)
@@ -37,6 +38,8 @@ typedef struct {
 
     char                 input_path[256];
     atomic_int           running;
+    epass_stream_t       *stream;
+    atomic_bool          exhausted;
     uint32_t             frame_duration_us;
 
     /* 未从 free_queue 回流的帧 item 数；stop/seek/切旋转时据此等待离屏 */

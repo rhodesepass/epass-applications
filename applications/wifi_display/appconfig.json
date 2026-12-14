@@ -6,6 +6,5 @@
   "description": "通过 Wi-Fi 显示桌面画面",
   "icon": "icon.png",
   "executable": {"file": "start.sh"},
-  "type": "fg",
-  "screens": ["720x1280"]
+  "type": "fg"
 }

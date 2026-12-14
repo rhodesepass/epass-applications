@@ -6,6 +6,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   pkg_check_modules(LIBDRM REQUIRED libdrm)
   add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../hal
                    ${CMAKE_CURRENT_BINARY_DIR}/hal)
+  add_library(epass_app STATIC ../common/app/runtime.c)
+  target_include_directories(epass_app PUBLIC ../common/app)
   include(CTest)
 endif()
 
@@ -29,7 +31,7 @@ target_include_directories(epniccc PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}
   ${LIBDRM_INCLUDE_DIRS}
 )
-target_link_libraries(epniccc PRIVATE hal_display hal_input
+target_link_libraries(epniccc PRIVATE epass_app hal_display hal_input
                       ${LIBDRM_LIBRARIES} ZLIB::ZLIB pthread m)
 if(TINYALSA_FOUND)
   target_compile_definitions(epniccc PRIVATE EPNICCC_HAVE_TINYALSA=1)

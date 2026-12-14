@@ -30,6 +30,7 @@ static int px(vp_ui_t *ui, int base)
 
 static bool available(const vp_ui_t *ui, setting_t setting)
 {
+    if (setting == ROTATION && ui->mp->stream) return false;
     if (setting == VOLUME) return ui->audio;
     if (setting == BRIGHTNESS) return ui->original_brightness >= 0 && ui->max_brightness > 0;
     return true;
@@ -66,6 +67,7 @@ static void refresh_bar(vp_ui_t *ui)
     uint32_t duration_ms = mediaplayer_get_duration_ms(ui->mp);
     uint32_t duration = duration_ms / 1000;
     lv_label_set_text_static(ui->state, ui->view == SEEK ? "定位" :
+                             ui->mp->stream && atomic_load(&ui->mp->stream->waiting) ? "缓冲" :
                              mediaplayer_get_paused(ui->mp) ? "暂停" : "播放");
     lv_label_set_text_fmt(ui->time, "%02u:%02u / %02u:%02u", pos/60, pos%60,
                           duration/60, duration%60);
@@ -156,7 +158,8 @@ static void handle_action(vp_ui_t *ui, media_action_t action)
         }
         render_menu(ui);
     } else if (action == MEDIA_UP || action == MEDIA_DOWN) {
-        seek_step(ui, action == MEDIA_DOWN);
+        if (ui->mp->stream) show_controls(ui);
+        else seek_step(ui, action == MEDIA_DOWN);
     } else if (ui->view == SEEK) {
         finish_seek(ui, action == MEDIA_HOLD);
     } else if (action == MEDIA_TAP) {
@@ -164,7 +167,7 @@ static void handle_action(vp_ui_t *ui, media_action_t action)
         show_controls(ui);
     } else {
         ui->view = MENU;
-        ui->selected = ROTATION;
+        ui->selected = ui->mp->stream ? EXIT : ROTATION;
         ui->angle = mediaplayer_get_rotation(ui->mp);
         ui->audio = mediaplayer_has_audio(ui->mp);
         media_visible(ui->menu, true);
@@ -181,6 +184,8 @@ void vp_ui_tick(vp_ui_t *ui)
         return;
     }
     if (action != MEDIA_IDLE) handle_action(ui, action);
+    if (ui->mp->stream && atomic_load(&ui->mp->stream->waiting) && ui->view == PLAYBACK)
+        show_controls(ui);
     uint32_t idle = lv_tick_elaps(ui->activity);
     if (ui->view == SEEK && !ui->media.down) {
         if (ui->dirty && idle >= VP_SCRUB_COMMIT_MS) {
@@ -267,7 +272,9 @@ vp_ui_t *vp_ui_create(vp_platform_t *platform, mediaplayer_t *mp, int volume)
     lv_obj_set_style_bg_color(ui->progress, ui->media.neutral, 0);
     lv_bar_set_range(ui->progress, 0, 1000);
     ui->hint = lv_label_create(ui->bar);
-    lv_label_set_text_static(ui->hint, "上下滑定位　轻触播放／暂停　长按打开菜单");
+    lv_label_set_text_static(ui->hint, mp->stream ?
+        "滑动查看进度　轻触播放／暂停　长按菜单" :
+        "上下滑定位　轻触播放／暂停　长按打开菜单");
     lv_obj_align(ui->hint, LV_ALIGN_BOTTOM_MID, 0, -px(ui, 5));
 
     ui->menu = media_panel(root, ui->media.surface);
