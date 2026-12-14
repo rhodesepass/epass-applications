@@ -60,6 +60,7 @@ static bool present(intro_video_t *v, struct vdec_frame *frame)
     v->visible = frame;
     v->vi_disabled = false;
     p->video_owns_page = true;
+    p->page_presented = true;
     return true;
 }
 

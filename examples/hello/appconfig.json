@@ -1,0 +1,9 @@
+{
+  "version": 2,
+  "app_ver": "1.0.0",
+  "uuid": "ce692e2d-88b5-4d9e-9727-fd85bb9af5cd",
+  "name": "你好 ePass",
+  "description": "轻触计数，长按保存并退出",
+  "type": "fg",
+  "executable": {"file": "hello"}
+}

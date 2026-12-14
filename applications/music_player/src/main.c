@@ -1,32 +1,22 @@
 #include "audio.h"
-#include "hal_run.h"
 #include "media_files.h"
 #include "media_platform.h"
 #include "metadata.h"
 #include "ui.h"
 
 #include <limits.h>
-#include <signal.h>
+#include "epass/app.h"
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
 
 typedef struct {
-    media_platform_t platform;
     media_files_t tracks;
     music_metadata_t metadata;
     music_audio_t *audio;
     music_ui_t *ui;
     int volume;
 } music_player_t;
-
-static volatile sig_atomic_t stopping;
-
-static void stop_signal(int signo)
-{
-    (void)signo;
-    stopping = 1;
-}
 
 static bool is_song(const char *name)
 {
@@ -62,17 +52,37 @@ static uint32_t display_ms(int64_t ms)
     return ms > UINT32_MAX ? UINT32_MAX : (uint32_t)ms;
 }
 
-static bool tick(void *context)
+static music_player_t state;
+
+static void create(void)
 {
-    music_player_t *player = context;
-    if (stopping) return false;
+    media_platform_t *platform = epass_platform();
+    state.volume = music_volume_load();
+    state.ui = music_ui_create(platform->width, platform->height, &platform->input,
+                               state.tracks.count, track_name, &state.tracks);
+    if (!state.ui) epass_fail();
+    else play(&state, state.tracks.current);
+}
+
+static void destroy(void)
+{
+    if (!state.ui) return;
+    music_audio_close(state.audio);
+    music_ui_destroy(state.ui);
+    music_metadata_clear(&state.metadata);
+}
+
+static void tick(void)
+{
+    music_player_t *player = &state;
     size_t current = player->tracks.current;
     size_t count = player->tracks.count;
     music_audio_info_t info = music_audio_info(player->audio);
     music_command_t command = music_ui_input(player->ui);
     switch (command.action) {
     case MUSIC_EXIT:
-        return false;
+        epass_exit();
+        return;
     case MUSIC_PREV:
         play(player, current ? current - 1 : count - 1);
         break;
@@ -106,41 +116,21 @@ static bool tick(void *context)
     music_ui_update(player->ui, display_ms(info.position_ms), display_ms(info.duration_ms),
                     info.state, player->volume,
                     info.state == MUSIC_ERROR ? "播放失败，请检查文件和音频输出" : NULL);
-    uint32_t wait = lv_timer_handler();
-    hal_idle(LV_CLAMP(2, wait, 20));
-    return true;
 }
 
 int main(int argc, char **argv)
 {
-    music_player_t player = {0};
     if (argc != 2 || !is_song(argv[1])) {
         fprintf(stderr, "usage: %s <song.mp3|song.wav|song.flac>\n", argv[0]);
         return 2;
     }
-    if (!media_files_load(&player.tracks, argv[1], is_song)) {
+    if (!media_files_load(&state.tracks, argv[1], is_song)) {
         fprintf(stderr, "cannot open music directory for %s\n", argv[1]);
         return 1;
     }
-    stopping = 0;
-    player.volume = music_volume_load();
-    signal(SIGINT, stop_signal);
-    signal(SIGTERM, stop_signal);
-    int result = 1;
-    if (media_platform_init(&player.platform, hal_input_init)) {
-        player.ui = music_ui_create(player.platform.width, player.platform.height,
-                                    &player.platform.input, player.tracks.count,
-                                    track_name, &player.tracks);
-        if (player.ui) {
-            play(&player, player.tracks.current);
-            hal_run(tick, &player);
-            music_audio_close(player.audio);
-            music_ui_destroy(player.ui);
-            music_metadata_clear(&player.metadata);
-            result = 0;
-        }
-        media_platform_destroy(&player.platform);
-    }
-    media_files_free(&player.tracks);
+    int result = epass_run(argc, argv, &(epass_app_t){
+        .on_create = create, .on_tick = tick, .on_destroy = destroy, .manual_input = true
+    });
+    media_files_free(&state.tracks);
     return result;
 }

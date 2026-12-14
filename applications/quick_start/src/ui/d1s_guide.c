@@ -36,7 +36,7 @@ static const guide_page_t pages[] = {
     {"文件", "FILES", "files.jpg", "浏览设备存储中的目录和文件。", NULL},
     {"设置", "SETTINGS", "settings.jpg", "调整屏幕亮度、干员播放方式和界面主题。", NULL},
     {"设备", "DEVICE STATUS", "device.jpg", "查看通行证的存储、电源和系统信息。", NULL},
-    {"社群二维码", "COMMUNITY", NULL, "扫码在线管理设备、下载 APP、提出功能建议或加入社群。",
+    {"管理 APP", "MANAGER", NULL, "扫描二维码打开 ePass Next 管理器，查看使用文档和手机配对说明。",
      "轻触完成，退出快速上手。"}
 };
 
@@ -263,8 +263,15 @@ static void show(d1s_guide_t *g)
         draw_clock(g);
     }
     else {
-        picture(g, g->plate, "community.jpg", 46, 66, 231, 231);
-        label(g, g->plate, "https://epm.iccmc.cc", BODY, INK, 0, 305, 324, LV_TEXT_ALIGN_CENTER);
+        static const char url[] = "https://epnext.iccmc.cc/app";
+        lv_obj_t *panel = box(g, g->plate, 46, 66, 232, 232, 0xffffff);
+        lv_obj_t *qr = lv_qrcode_create(panel);
+        lv_qrcode_set_size(qr, px(g, 180));
+        lv_qrcode_set_dark_color(qr, lv_color_black());
+        lv_qrcode_set_light_color(qr, lv_color_white());
+        lv_qrcode_update(qr, url, sizeof(url) - 1);
+        lv_obj_center(qr);
+        label(g, g->plate, url, BODY, INK, 0, 305, 324, LV_TEXT_ALIGN_CENTER);
     }
     lv_label_set_text(g->section, page->section);
     lv_label_set_text(g->title, page->title);

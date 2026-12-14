@@ -1,0 +1,10 @@
+prefix=/usr
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: epass-app
+Description: ePass native application runtime
+Version: 1
+Requires: epass-app-common jansson
+Libs: -L${libdir} -lepass-app -lm
+Cflags: -I${includedir}

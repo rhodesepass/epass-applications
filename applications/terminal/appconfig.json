@@ -7,6 +7,5 @@
   "icon": "icon.png",
   "executable": {"file": "terminal"},
   "type": "fg",
-  "extensions": [".sh"],
-  "screens": ["360x640", "720x1280"]
+  "extensions": [".sh"]
 }

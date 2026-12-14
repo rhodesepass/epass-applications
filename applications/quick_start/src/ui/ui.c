@@ -24,7 +24,11 @@
 #define FONT_BODY_PATH NULL
 #endif
 
+#if EPASS_PLATFORM_F1C
 #define COMMUNITY_URL "https://epm.iccmc.cc"
+#else
+#define COMMUNITY_URL "https://epnext.iccmc.cc/app"
+#endif
 
 /* 配色: 贴近主程序深色主题 */
 #define COL_BG     lv_color_hex(0x15181d)

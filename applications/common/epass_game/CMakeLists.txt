@@ -1,5 +1,3 @@
-# epass_game.c 是 epass 后端; wasm 后端(game_platform_wasm.c)不进这个库,
-# 由 tools/build_wasm_game.sh 用 emcc 单独编
 add_library(epass_game STATIC
   src/epass_game.c
   src/game_draw.c
@@ -12,7 +10,11 @@ target_include_directories(epass_game
   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${LIBDRM_INCLUDE_DIRS}
 )
 target_compile_options(epass_game PRIVATE ${LIBDRM_CFLAGS_OTHER})
-target_link_libraries(epass_game PUBLIC hal_display ${LIBDRM_LIBRARIES} pthread m PRIVATE hal_input)
+target_link_libraries(epass_game PUBLIC epass_app hal_display ${LIBDRM_LIBRARIES} pthread m PRIVATE hal_input)
+
+install(TARGETS epass_game ARCHIVE DESTINATION lib COMPONENT app_common)
+install(FILES include/epass_game.h DESTINATION include/epass-app-common COMPONENT app_common)
+install(FILES epass-game.pc DESTINATION lib/pkgconfig COMPONENT app_common)
 
 if(BUILD_TESTING)
   add_executable(epass_game_draw_test tests/test_draw.c)

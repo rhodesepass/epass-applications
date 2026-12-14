@@ -124,7 +124,7 @@ const char *media_keyboard_group_label(int group, bool uppercase, char *buffer, 
     return buffer;
 }
 
-void media_ui_init(media_ui_t *ui, int width)
+void media_ui_palette(media_ui_t *ui, int width)
 {
     bool light = light_theme();
     ui->width = width;
@@ -136,6 +136,12 @@ void media_ui_init(media_ui_t *ui, int width)
     ui->accent = lv_color_hex(light ? 0xe8722a : 0xffa11f);
     ui->on_accent = lv_color_hex(0x14130f);
     ui->touch = lv_color_hex(light ? 0xfbf8f2 : 0x3f9dff);
+}
+
+void media_ui_init(media_ui_t *ui, int width)
+{
+    media_ui_palette(ui, width);
+    bool light = light_theme();
     lv_theme_t *theme = lv_theme_default_init(lv_display_get_default(), ui->accent, ui->accent,
                                               !light, LV_FONT_DEFAULT);
     lv_display_set_theme(lv_display_get_default(), theme);

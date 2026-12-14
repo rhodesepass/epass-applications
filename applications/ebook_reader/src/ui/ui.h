@@ -5,7 +5,7 @@
 
 typedef struct ebook_ui ebook_ui_t;
 
-ebook_ui_t *ebook_ui_create(ebook_platform_t *platform, ebook_document_t *document,
+ebook_ui_t *ebook_ui_create(media_platform_t *platform, ebook_document_t *document,
                             ebook_state_t *state);
 void ebook_ui_destroy(ebook_ui_t *ui);
 void ebook_ui_tick(ebook_ui_t *ui);

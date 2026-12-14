@@ -65,7 +65,14 @@ bool session_start_serial(int rows, int cols, const serial_params_t *params)
     if (pid == 0) {
         char owner[32];
         snprintf(owner, sizeof(owner), "%ld", (long)parent);
-        execl("/bin/sh", "sh", "/app/terminal/serial-session.sh", owner,
+        char path[1024];
+        ssize_t length = readlink("/proc/self/exe", path, sizeof(path) - 1);
+        if (length < 0) _exit(127);
+        path[length] = '\0';
+        char *base = strrchr(path, '/');
+        if (!base || (size_t)(base - path) + sizeof("/serial-session.sh") > sizeof(path)) _exit(127);
+        strcpy(base, "/serial-session.sh");
+        execl("/bin/sh", "sh", path, owner,
               params->baud, params->bits, params->parity, params->stop, params->flow, (char *)NULL);
         _exit(127);
     }

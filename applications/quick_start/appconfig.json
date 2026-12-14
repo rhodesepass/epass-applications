@@ -8,6 +8,5 @@
   "executable": {
     "file": "quick_start"
   },
-  "type": "fg",
-  "screens": ["360x640", "720x1280"]
+  "type": "fg"
 }

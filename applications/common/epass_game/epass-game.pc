@@ -1,0 +1,8 @@
+prefix=/usr
+libdir=${prefix}/lib
+
+Name: epass-game
+Description: ePass software rendering and game input
+Version: 1
+Requires: epass-app
+Libs: -L${libdir} -lepass_game

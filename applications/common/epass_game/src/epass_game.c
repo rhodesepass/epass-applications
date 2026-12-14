@@ -1,4 +1,5 @@
 #include "../include/epass_game.h"
+#include "epass/app.h"
 #include "hal_display.h"
 #include "hal_input.h"
 #include "log.h"
@@ -287,7 +288,7 @@ bool game_key_repeated(const game_platform_t *platform, game_key_t key)
 void game_run(game_platform_t *platform, game_tick_fn tick, void *userdata)
 {
     (void)platform;
-    while(tick(userdata)) {}
+    epass_loop(tick, userdata);
 }
 
 void game_platform_idle(game_platform_t *platform, uint32_t ms)

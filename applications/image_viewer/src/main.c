@@ -1,68 +1,44 @@
+#include "epass/app.h"
 #include "media_platform.h"
 #include "ui/ui.h"
 #include "viewer/gallery.h"
-
-#include "hal_run.h"
-#include <lvgl.h>
-#include <signal.h>
 #include <stdio.h>
-#include <unistd.h>
 
-static volatile sig_atomic_t stopping;
+static iv_ui_t *ui;
+static iv_gallery_t gallery;
 
-static void stop_signal(int signal_number)
+static void create(void)
 {
-    (void)signal_number;
-    stopping = 1;
+    ui = iv_ui_create(epass_platform(), &gallery);
+    if(!ui) epass_fail();
 }
 
-typedef struct {
-    iv_gallery_t gallery;
-    media_platform_t platform;
-    iv_ui_t *ui;
-} iv_app_t;
-
-static bool tick(void *userdata)
+static void tick(void)
 {
-    iv_app_t *app = userdata;
+    if(iv_ui_should_exit(ui)) epass_exit();
+    else iv_ui_tick(ui);
+}
 
-    if(stopping || iv_ui_should_exit(app->ui)) return false;
-    iv_ui_tick(app->ui);
-    uint32_t wait = lv_timer_handler();
-    if(wait < 2) wait = 2;
-    if(wait > 20) wait = 20;
-    hal_idle(wait);
-    return true;
+static void destroy(void)
+{
+    if(!ui) return;
+    iv_ui_destroy(ui);
 }
 
 int main(int argc, char **argv)
 {
-    static iv_app_t app;
-    int result = 1;
     if(argc != 2) {
-        fprintf(stderr, "usage: %s /path/to/image\n", argv[0]);
+        fprintf(stderr, "usage: %s /path/to/file\n", argv[0]);
         return 2;
     }
-    signal(SIGINT, stop_signal);
-    signal(SIGTERM, stop_signal);
-    if(!iv_gallery_load(&app.gallery, argv[1])) {
-        fprintf(stderr, "failed to enumerate images beside: %s\n", argv[1]);
+    if(!iv_gallery_load(&gallery, argv[1])) {
+        fprintf(stderr, "failed to open: %s\n", argv[1]);
         return 1;
     }
-    if(!media_platform_init(&app.platform, hal_input_init_slider)) {
-        fprintf(stderr, "failed to initialize DRM/LVGL/input\n");
-        iv_gallery_free(&app.gallery);
-        return 1;
-    }
-    app.ui = iv_ui_create(&app.platform, &app.gallery);
-    if(!app.ui) goto cleanup;
-
-    hal_run(tick, &app);
-
-    result = 0;
-    iv_ui_destroy(app.ui);
-cleanup:
-    media_platform_destroy(&app.platform);
-    iv_gallery_free(&app.gallery);
+    int result = epass_run(argc, argv, &(epass_app_t){
+        .on_create = create, .on_tick = tick, .on_destroy = destroy,
+        .manual_input = true, .slider_only = true
+    });
+    iv_gallery_free(&gallery);
     return result;
 }

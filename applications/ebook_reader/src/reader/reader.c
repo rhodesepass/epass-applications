@@ -1,4 +1,5 @@
 #include "reader.h"
+#include "epass/app.h"
 #include "gbk_table.h"
 
 #include <errno.h>
@@ -300,20 +301,11 @@ static uint64_t path_hash(const char *s)
     return h;
 }
 
-static void state_path(const ebook_document_t *doc, char out[384])
+static bool state_path(const ebook_document_t *doc, char out[384])
 {
-    char basename[128];
-    size_t used = 0;
-    const char *name = strrchr(doc->path, '/');
-    name = name ? name + 1 : doc->path;
-    while(*name && used + 1 < sizeof(basename)) {
-        unsigned char c = (unsigned char)*name++;
-        basename[used++] = (c >= 0x80 || c == '/' || c == '\\') ? '_' : (char)c;
-    }
-    basename[used] = '\0';
-    mkdir("./ebook_state", 0755);
-    snprintf(out, 384, "./ebook_state/%016llx_%s.state",
-             (unsigned long long)path_hash(doc->path), basename);
+    char name[48];
+    snprintf(name, sizeof(name), "book-%016llx.state", (unsigned long long)path_hash(doc->path));
+    return epass_data_path(out, 384, name);
 }
 
 void ebook_state_defaults(ebook_state_t *state)
@@ -329,7 +321,7 @@ bool ebook_state_load(const ebook_document_t *doc, ebook_state_t *state)
     uint64_t saved_size = 0;
     FILE *fp;
     ebook_state_defaults(state);
-    state_path(doc, path);
+    if(!state_path(doc, path)) return false;
     fp = fopen(path, "r");
     if(!fp) return false;
     while(fgets(line, sizeof(line), fp)) {
@@ -373,7 +365,7 @@ bool ebook_state_save(const ebook_document_t *doc, const ebook_state_t *state)
 {
     char path[384], temp[400];
     FILE *fp;
-    state_path(doc, path);
+    if(!state_path(doc, path)) return false;
     snprintf(temp, sizeof(temp), "%s.tmp", path);
     fp = fopen(temp, "w");
     if(!fp) return false;

@@ -1,17 +1,16 @@
 #include "hal_run.h"
 #include "media_ui.h"
-#include "platform.h"
+#include "media_platform.h"
 #include "session.h"
-#include <signal.h>
+#include "epass/app.h"
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <vterm.h>
 
-#ifndef TERMINAL_FONT_PATH
-#define TERMINAL_FONT_PATH "/assets/DejaVuSansMono.ttf"
-#endif
+static char font_path[PATH_MAX];
 
 enum page { GROUPS, CHARS, EDIT, SIZES, SESSION, SCROLL, SERIAL_SETUP, SERIAL_VALUE };
 enum { HISTORY = 128, MAX_COLS = 96 };
@@ -48,30 +47,25 @@ static int value_count(int f)
     while (fields[f].values[n]) ++n;
     return n;
 }
-#define SERIAL_PREFS "/root/.epass/.epass-terminal-serial"
 static void read_serial_settings(void)
 {
-    FILE *fp = fopen(SERIAL_PREFS, "r");
-    if (!fp) return;
-    char token[16];
-    for (int f = 0; f < COUNT(fields) && fscanf(fp,"%15s",token) == 1; ++f)
-        for (int v = 0; v < value_count(f); ++v)
-            if (!strcmp(token,fields[f].values[v])) serial_values[f] = v;
-    fclose(fp);
-}
-static bool save_serial_settings(void)
-{
-    char path[] = SERIAL_PREFS ".XXXXXX";
-    int fd = mkstemp(path);
-    if (fd < 0) return false;
-    int written = dprintf(fd, "%s %s %s %s %s\n", setting(0), setting(1),
-                          setting(2), setting(3), setting(4));
-    if (close(fd) == 0 && written > 0 && rename(path, SERIAL_PREFS) == 0) return true;
-    unlink(path);
-    return false;
+    char buf[96], *save = NULL;
+    if(!epass_get_string("serial", buf, sizeof(buf))) return;
+    char *token = strtok_r(buf, " ", &save);
+    for(int f = 0; f < COUNT(fields) && token; ++f, token = strtok_r(NULL, " ", &save))
+        for(int v = 0; v < value_count(f); ++v)
+            if(!strcmp(token, fields[f].values[v])) serial_values[f] = v;
 }
 
-static ebook_platform_t platform;
+static bool save_serial_settings(void)
+{
+    char buf[96];
+    int n = snprintf(buf, sizeof(buf), "%s %s %s %s %s", setting(0), setting(1),
+                     setting(2), setting(3), setting(4));
+    return n > 0 && (size_t)n < sizeof(buf) && epass_set_string("serial", buf);
+}
+
+static media_platform_t platform;
 static media_ui_t ui;
 static VTerm *vt;
 static VTermScreen *screen;
@@ -85,9 +79,7 @@ static int size_index = 2, index_in_page, group = MEDIA_KEYBOARD_ENTER;
 static enum page page = SCROLL;
 static int dirty_first, dirty_end;
 static bool uppercase, cursor_visible = true;
-static volatile sig_atomic_t stopping;
 
-static void stop(int sig) { (void)sig; stopping = 1; }
 static int px(int n) { return media_px(&ui, n); }
 
 static int store_line(int count, const VTermScreenCell *cells, void *unused)
@@ -239,7 +231,7 @@ static void draw_grid(lv_event_t *event)
 static bool set_size(int i)
 {
     int pixels = px(sizes[i]);
-    lv_font_t *next = lv_freetype_font_create(TERMINAL_FONT_PATH,
+    lv_font_t *next = lv_freetype_font_create(font_path,
         LV_FREETYPE_FONT_RENDER_MODE_BITMAP, pixels, LV_FREETYPE_FONT_STYLE_NORMAL);
     if (!next) return false;
     lv_font_t *next_fallback_font = media_font(pixels);
@@ -364,8 +356,7 @@ static void input(media_action_t action)
         break;
     case SIZES:
         if (set_size(i)) {
-            FILE *settings = fopen("/root/.epass/.epass-terminal-font", "w");
-            if (settings) { fprintf(settings, "%d\n", sizes[i]); fclose(settings); }
+            epass_set_int("font", sizes[i]);
             go(SESSION, MENU_FONT);
         }
         break;
@@ -380,7 +371,7 @@ static void input(media_action_t action)
         else if (i == MENU_FONT) go(SIZES, size_index);
         else if (i == MENU_EDIT) go(EDIT, 0);
         else if (i == MENU_SCROLL) go(SCROLL, 0);
-        else if (i == MENU_EXIT) stopping = 1;
+        else if (i == MENU_EXIT) epass_exit();
         break;
     case SERIAL_VALUE:
         serial_values[field] = i;
@@ -453,7 +444,7 @@ static bool tick(void *unused)
     dirty_end = 0;
     lv_timer_handler();
     hal_idle(busy ? 1 : 12);
-    return !stopping;
+    return !platform.display_failed;
 }
 
 static lv_obj_t *label(lv_obj_t *parent, int x, int y, lv_color_t color)
@@ -471,21 +462,16 @@ int main(int argc, char **argv)
         fprintf(stderr, "用法：%s [脚本路径]\n", argv[0]);
         return 2;
     }
-    signal(SIGINT, stop);
-    signal(SIGTERM, stop);
-    if (!ebook_platform_init(&platform)) return 1;
+    if(!epass_init(argc, argv) ||
+       !epass_resource(font_path, sizeof(font_path), "assets/DejaVuSansMono.ttf") ||
+       !media_platform_init(&platform, hal_input_init_slider)) return 1;
     platform.input.suppress_scroll_after_hold = true;
     media_ui_init(&ui, platform.width);
     menu_font = media_font(px(15));
     read_serial_settings();
-    FILE *settings = fopen("/root/.epass/.epass-terminal-font", "r");
-    if (settings) {
-        int saved;
-        if (fscanf(settings, "%d", &saved) == 1)
-            for (int i = 0; i < COUNT(sizes); ++i)
-                if (sizes[i] == saved) size_index = i;
-        fclose(settings);
-    }
+    int saved = epass_get_int("font", -1);
+    for(int i = 0; i < COUNT(sizes); ++i)
+        if(sizes[i] == saved) size_index = i;
     int result = 1;
     if (!menu_font || !set_size(size_index)) goto done;
     vt = vterm_new(rows, cols);
@@ -515,12 +501,12 @@ int main(int argc, char **argv)
     lv_obj_align(status, LV_ALIGN_BOTTOM_LEFT, px(6), -px(3));
     media_picker_init(&picker, &ui, root, menu_font);
     refresh();
-    hal_run(tick, NULL);
-    result = 0;
+    epass_loop(tick, NULL);
+    result = platform.display_failed ? 1 : 0;
 done:
     session_close();
     if (vt) vterm_free(vt);
-    ebook_platform_destroy(&platform);
+    media_platform_destroy(&platform);
     if (font) lv_freetype_font_delete(font);
     if (fallback_font) lv_freetype_font_delete(fallback_font);
     if (menu_font) lv_freetype_font_delete(menu_font);

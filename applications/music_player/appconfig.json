@@ -7,6 +7,5 @@
   "icon": "icon.png",
   "executable": {"file": "music_player"},
   "type": "fg_ext",
-  "extensions": [".mp3", ".wav", ".flac"],
-  "screens": ["360x640", "480x854", "720x1280"]
+  "extensions": [".mp3", ".wav", ".flac"]
 }

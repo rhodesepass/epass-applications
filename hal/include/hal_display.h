@@ -1,6 +1,4 @@
-#if defined(_WIN32) || defined(__EMSCRIPTEN__)
-// Windows(mingw)/emscripten 无 libdrm。PC/SDL 与 wasm 后端不接 DRM，给 drm
-// 类型/宏占位即可——hal_display_t 里那几个 drm 字段在这些后端根本不会被触碰。
+#ifdef _WIN32
 typedef struct { int _unused; } drmVBlank;
 typedef struct drmModeConnector drmModeConnector;   // 前向声明，仅作指针
 typedef struct drmModeRes drmModeRes;
@@ -144,7 +142,6 @@ int hal_display_stop(hal_display_t *hal_display);
 int hal_display_destroy(hal_display_t *hal_display);
 
 // 当前显示模式尺寸。封装掉 conn->modes[0] 的直接访问, 让上层不再碰裸 DRM 类型
-// ——非 DRM 后端(wasm/canvas)也能实现: 返回画布尺寸即可。
 int hal_display_display_size(const hal_display_t *hal_display,int *width,int *height);
 
 int hal_display_init_layer(hal_display_t *hal_display,int layer_id,int width,int height,hal_display_layer_mode_t mode);
@@ -181,8 +178,6 @@ int hal_display_try_dequeue_free_item(hal_display_t *hal_display,int layer_id,ha
 // 异步(排队, 显示线程翻帧时携带): overlay 坐标动画用。
 int hal_display_set_layer_coord(hal_display_t *hal_display,int layer_id,int x,int y);
 
-// —— 以下为 UI 过渡淡入淡出的同步基元(阻塞 commit), 映射到 wasm 后端很直接:
-//    canvas 层的 CSS opacity / 显隐。仅 plane 带 alpha 属性(sun4i 上通常只 overlay)。
 // 该层 plane 是否支持 alpha 混合。
 bool hal_display_layer_can_fade(const hal_display_t *hal_display,int layer_id);
 // 同步设该层 plane alpha(0..255)。层不支持 alpha 返回 -1。

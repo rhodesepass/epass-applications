@@ -45,6 +45,7 @@ target_compile_definitions(${APPLICATION_NAME} PRIVATE
     EPASS_PLATFORM_F1C=${EPASS_PLATFORM_F1C}
 )
 target_link_libraries(${APPLICATION_NAME} PRIVATE
+    epass_app
     hal_display
     quick_start_core
     hal_input

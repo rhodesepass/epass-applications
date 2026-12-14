@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "audio.h"
+#include "epass/app.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -326,38 +327,16 @@ static int limit_volume(int value)
     return value > 100 ? 100 : value;
 }
 
-#define MUSIC_STATE_DIR "/root/.epass"
-#define MUSIC_VOLUME_FILE MUSIC_STATE_DIR "/.music_player_volume"
-
 int music_volume_load(void)
 {
-    FILE *file = fopen(MUSIC_VOLUME_FILE, "r");
-    if (!file) return 100;
-    char line[32], *end;
-    int volume = 100;
-    if (fgets(line, sizeof(line), file)) {
-        long value = strtol(line, &end, 10);
-        if (end != line && (*end == '\0' || !strcmp(end, "\n")) && value >= 0 && value <= 100)
-            volume = (int)value;
-    }
-    fclose(file);
-    return volume;
+    int volume = epass_get_int("volume", 100);
+    return volume >= 0 && volume <= 100 ? volume : 100;
 }
 
 void music_volume_save(int volume_percent)
 {
-    char temp[] = MUSIC_VOLUME_FILE ".XXXXXX";
-    int fd = mkstemp(temp);
-    if (fd < 0) { perror("music volume"); return; }
-    bool ok = dprintf(fd, "%d\n", limit_volume(volume_percent)) > 0 && fsync(fd) == 0;
-    if (close(fd) || !ok || rename(temp, MUSIC_VOLUME_FILE)) {
-        perror("music volume");
-        unlink(temp);
-        return;
-    }
-    int dir = open(MUSIC_STATE_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (dir < 0 || fsync(dir) < 0) perror("music volume directory");
-    if (dir >= 0) close(dir);
+    if(!epass_set_int("volume", limit_volume(volume_percent)))
+        fprintf(stderr, "music volume save failed\n");
 }
 
 music_audio_t *music_audio_open(const char *path, int volume_percent)

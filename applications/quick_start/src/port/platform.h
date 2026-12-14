@@ -33,6 +33,7 @@ typedef struct {
     bool palette_shade;
     bool motion_failed;
     bool transitioning, display_failed;
+    bool page_presented, chrome_presented;
     hal_input_t input;
     int width, height;
     /* 翻页过渡用的遮罩层。拿不到第二个 plane 或它不支持 alpha 时为 false,

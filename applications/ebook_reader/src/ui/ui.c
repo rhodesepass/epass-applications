@@ -22,7 +22,7 @@ typedef enum {
 
 struct ebook_ui {
     media_ui_t media;
-    ebook_platform_t *platform;
+    media_platform_t *platform;
     ebook_document_t *document;
     ebook_state_t *state;
 
@@ -385,7 +385,7 @@ static void activate_menu(ebook_ui_t *ui)
     }
 }
 
-ebook_ui_t *ebook_ui_create(ebook_platform_t *platform, ebook_document_t *document,
+ebook_ui_t *ebook_ui_create(media_platform_t *platform, ebook_document_t *document,
                             ebook_state_t *state)
 {
     ebook_ui_t *ui = calloc(1, sizeof(*ui));

@@ -62,7 +62,7 @@ static void flush_cb(lv_display_t *display, const lv_area_t *area, uint8_t *pixe
     if(display == platform->chrome_display && platform->chrome_cache)
         mark_chrome_damage(platform, area);
     if(lv_display_flush_is_last(display)) {
-        int rc;
+        int rc = 0;
         if(display == platform->chrome_display) {
             int idx = pixels == platform->chrome_buffers[1].vaddr;
             if(platform->chrome_cache) {
@@ -71,13 +71,18 @@ static void flush_cb(lv_display_t *display, const lv_area_t *area, uint8_t *pixe
             }
             rc = hal_display_mount_layer_alpha(&platform->drm, platform->mask_layer, 0, 0,
                                                &platform->chrome_buffers[idx], platform->chrome_alpha);
-            if(rc == 0) platform->chrome_back = idx ^ 1;
+            if(rc == 0) {
+                platform->chrome_back = idx ^ 1;
+                platform->chrome_presented = true;
+            }
         } else {
             platform->front = pixels == platform->buffers[1].vaddr;
-            rc = platform->video_owns_page ? 0 :
-                 hal_display_mount_layer_alpha(&platform->drm, platform->page_layer, platform->page_x,
-                                               platform->page_y, &platform->buffers[platform->front],
-                                               255);
+            if(!platform->video_owns_page) {
+                rc = hal_display_mount_layer_alpha(&platform->drm, platform->page_layer, platform->page_x,
+                                                   platform->page_y, &platform->buffers[platform->front],
+                                                   255);
+                if(rc == 0) platform->page_presented = true;
+            }
         }
         if(rc < 0 && !platform->display_failed) {
             fprintf(stderr, "quick_start: framebuffer commit failed (%d)\n", rc);
@@ -263,13 +268,11 @@ bool tutorial_platform_init(tutorial_platform_t *platform)
 #else
     hal_input_init(&platform->input);
     bool slider = hal_input_has_slider(&platform->input);
-#ifndef __EMSCRIPTEN__
     if(!slider) {
         hal_input_destroy(&platform->input);
         hal_input_init_with_side_button(&platform->input);
         slider = hal_input_has_slider(&platform->input);
     }
-#endif
 #endif
     int page_height = platform->height;
     if(slider) {
@@ -378,8 +381,6 @@ void tutorial_platform_overlay_fade(tutorial_platform_t *platform, int from, int
     int steps = ms / step_ms;
     if(steps < 1) steps = 1;
     for(int i = 1; i <= steps; i++) {
-        /* hal_idle 而非裸 nanosleep: wasm 上前者才会让出主线程,
-         * 浏览器才有机会把每一步 alpha 画出来 */
         hal_idle(step_ms);
         int alpha = from + (to - from) * i / steps;
         hal_display_set_layer_alpha(&platform->drm, platform->mask_layer, (uint8_t)alpha);

@@ -5,7 +5,7 @@ pkg_check_modules(TINYALSA IMPORTED_TARGET tinyalsa>=2.0.0)
 add_executable(music_player
     src/main.c src/audio.c src/metadata.c src/metadata_lyrics.c src/ui.c src/ui_cover.c)
 target_compile_options(music_player PRIVATE -Wall -Wextra)
-target_link_libraries(music_player PRIVATE media_files media_ui media_platform Threads::Threads m)
+target_link_libraries(music_player PRIVATE media_files media_ui epass_app Threads::Threads m)
 target_include_directories(music_player PRIVATE ${JPEG_INCLUDE_DIR})
 target_link_libraries(music_player PRIVATE ${JPEG_LIBRARIES} PNG::PNG)
 if(TINYALSA_FOUND)
