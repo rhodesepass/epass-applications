@@ -1,6 +1,21 @@
 # 电子通行证 系统附加程序。
 
+## 原生应用开发
+
+SDK 提供 `epass-app` 和 `epass-game` 两个 pkg-config 模块。普通应用可从 [Hello 示例](examples/hello/main.c) 和[清单](examples/hello/appconfig.json)起步。先载入已重定位的 SDK 环境，再在 `examples/hello` 下运行以下命令。
+
+```bash
+mkdir -p build/hello
+cp appconfig.json build/hello/
+"$CC" -O2 main.c -o build/hello/hello $(pkg-config --cflags --libs epass-app)
+epntool package pack build/hello --feed dist
+```
+
+应用接口见 [epass/app.h](applications/common/app/epass/app.h)。`epass_run` 负责前台界面、导航事件和退出清理，指定 `on_frame` 可直接绘制 RGB565。需要独立控制图层时参考视频播放器的 `epass_init` 和 `epass_running`。开发新应用请生成自己的 UUID，持久化设置按 UUID 存放。
+
 ## 视频音频
+
+视频播放器支持 `--stream-v1 DATA_FD CTRL_FD`。父应用准备稀疏 MP4 和共享进度，格式见 [stream.h](applications/common/app/epass/stream.h)。解码前等待各轨样本数据就绪，长按菜单默认选择退出。普通文件仍可定位、旋转和循环播放。
 
 `video_player` 通过 srgnvdec 的 playback 接口播放 MP4 AAC-LC 音轨，默认使用
 声卡 0、设备 0，按 PCM 实际播放位置同步视频帧 PTS。暂停、关键帧跳转、

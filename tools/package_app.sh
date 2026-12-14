@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 APP="${1:?用法: package_app.sh <app 目录名>}"
 SDK="${EPASS_SDK:-../buildroot/output/host}"
 BUILD=build-arm
-PKGDIR=build-wasm/packages
+PKGDIR=dist/packages
 
 [ -d "applications/$APP" ] || { echo "没有 applications/$APP"; exit 1; }
 TOOLCHAIN="$SDK/share/buildroot/toolchainfile.cmake"

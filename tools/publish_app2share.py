@@ -148,9 +148,8 @@ def build_badges(cfg: dict) -> list[str]:
     exts = cfg.get("extensions")
     if isinstance(exts, list) and exts:
         badges.append(" ".join(str(e) for e in exts))
-    screens = cfg.get("screens")
-    if isinstance(screens, list) and screens:
-        badges.append(str(screens[0]))
+    platforms = cfg.get("compatibility", {}).get("platforms", [])
+    badges.extend(platforms)
     return badges
 
 
@@ -252,9 +251,9 @@ def process_app(
     entry = {
         "uuid": uuid,
         "name": cfg.get("name", src.name),
-        "desc": cfg.get("description", ""),
+        "desc": cfg.get("description") or "(无描述)",
         "app_ver": app_ver,
-        "ver_name": f"{app_ver}.0.0",
+        "ver_name": str(app_ver),
         "app_type": cfg.get("type") if cfg.get("type") in TYPE_BADGE else None,
         "icon": icon_rel,
         "download_url": zip_rel,
