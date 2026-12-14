@@ -2,8 +2,9 @@
 /build_*/
 /build-*/
 /dist/
+/examples/hello/build/
+/examples/hello/dist/
 compile_commands.json
 .cache/
-cloud/data/
 
 __pycache__/
