@@ -3,7 +3,7 @@ libdir=${prefix}/lib
 includedir=${prefix}/include
 
 Name: epnetwork
-Description: ePass Wi-Fi provisioning and HTTP client
-Version: 1
+Description: ePass Wi-Fi provisioning, BMC TCP streams and HTTP client
+Version: 2
 Libs: -L${libdir} -lepnetwork
 Cflags: -I${includedir}/epnetwork

@@ -10,7 +10,7 @@
 
 #define BMC_SYSFS "/sys/class/power_supply/epass-bmc/"
 #define NETWORK_REQUEST BMC_SYSFS "network_request"
-enum { REPLY_SIZE = 1025, CHUNK_SIZE = 384 };
+enum { REPLY_SIZE = 3905, CHUNK_SIZE = 384 };
 
 static int lock_network(void)
 {
@@ -60,13 +60,39 @@ static int request(const char *command, char reply[REPLY_SIZE])
     return rc;
 }
 
-static int control(const char *command)
+#ifndef EPNETWORK_OWNER
+#define EPNETWORK_OWNER "/run/epnetwork.owner"
+#endif
+
+static int take_owner(void)
 {
-    int lock = lock_network();
-    if (lock < 0) return lock;
-    int rc = send_command(BMC_SYSFS "bmc_control", command);
-    close(lock);
+    int fd = open(EPNETWORK_OWNER, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return -errno;
+    if (!flock(fd, LOCK_EX | LOCK_NB)) return fd;
+    int rc = errno == EWOULDBLOCK ? -EBUSY : -errno;
+    close(fd);
     return rc;
+}
+
+int epnetwork_radio(void)
+{
+    char reply[REPLY_SIZE];
+    unsigned flags;
+    int rc = request("net-radio", reply);
+    if (rc < 0) return rc;
+    epnetwork_lease_t orphan = {0};
+    if (sscanf(reply, "radio %u %32s", &flags, orphan.token) != 2 || flags > 31) return -EPROTO;
+    /* A crashed process loses its flock. The token protects a newer session from this stale sample. */
+    if (strlen(orphan.token) == 32 && (orphan.owner_fd = take_owner()) >= 0)
+        epnetwork_release(&orphan);
+    return (int)flags;
+}
+
+int epnetwork_flight(bool enable)
+{
+    char reply[REPLY_SIZE];
+    int rc = request(enable ? "net-flight 1" : "net-flight 0", reply);
+    return rc < 0 ? rc : strcmp(reply, "ok") ? -EPROTO : 0;
 }
 
 static int digit(char c)
@@ -142,9 +168,6 @@ int epnetwork_scan(epnetwork_ap_t *aps, size_t capacity)
     return (int)count;
 }
 
-int epnetwork_start_ap(void) { return control("wifi-ap"); }
-int epnetwork_stop(void) { return control("wifi-stop"); }
-
 static void encode(const char *input, char *output)
 {
     const char digits[] = "0123456789abcdef";
@@ -156,7 +179,86 @@ static void encode(const char *input, char *output)
     *output = 0;
 }
 
-int epnetwork_join(const char *ssid, const char *password)
+#ifndef EPNETWORK_PROFILE
+#define EPNETWORK_PROFILE "/root/.epass/wifi.conf"
+#endif
+
+static int profile(char command[201], char ssid[33])
+{
+    int fd = open(EPNETWORK_PROFILE, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -errno;
+    ssize_t n = read(fd, command, 200);
+    int error = errno;
+    close(fd);
+    if (n < 0) return -error;
+    command[n] = 0;
+    char name[65], secret[127], extra;
+    if (sscanf(command, "net-sta %64s %126s %c", name, secret, &extra) != 2 ||
+        !decode_ssid(name, ssid) || !*ssid) return -EINVAL;
+    return 0;
+}
+
+int epnetwork_saved_name(char ssid[33])
+{
+    char command[201];
+    return profile(command, ssid);
+}
+
+int epnetwork_forget(void)
+{
+    return unlink(EPNETWORK_PROFILE) && errno != ENOENT ? -errno : 0;
+}
+
+int epnetwork_release(epnetwork_lease_t *lease)
+{
+    if (!lease || !lease->token[0]) return 0;
+    char command[48], reply[REPLY_SIZE];
+    snprintf(command, sizeof(command), "net-drop %s", lease->token);
+    int rc = request(command, reply);
+    close(lease->owner_fd);
+    memset(lease, 0, sizeof(*lease));
+    return rc < 0 ? rc : strcmp(reply, "ok") ? -EPROTO : 0;
+}
+
+static int acquire(epnetwork_lease_t *lease, const char *command, epnetwork_status_t *status)
+{
+    char reply[REPLY_SIZE];
+    int owner = take_owner();
+    if (owner < 0) return owner;
+    int rc = request(command, reply);
+    if (rc < 0 || sscanf(reply, "lease %32s", lease->token) != 1 || strlen(lease->token) != 32) {
+        close(owner);
+        lease->token[0] = 0;
+        return rc < 0 ? rc : -EPROTO;
+    }
+    lease->owner_fd = owner;
+    for (int i = 0; i < 100; ++i) {
+        rc = epnetwork_status(status);
+        if (rc < 0) break;
+        if (status->state == EPNETWORK_READY) {
+            if (!strcmp(status->token, lease->token)) return 0;
+            rc = -ESTALE;
+            break;
+        }
+        if (status->state != EPNETWORK_CONNECTING) { rc = -ENETUNREACH; break; }
+        rc = -ETIMEDOUT;
+        nanosleep(&(struct timespec){.tv_nsec = 200000000}, NULL);
+    }
+    epnetwork_release(lease);
+    return rc;
+}
+
+int epnetwork_acquire(epnetwork_lease_t *lease, epnetwork_mode_t mode, epnetwork_status_t *status)
+{
+    if (!lease || !status || lease->token[0]) return -EINVAL;
+    if (mode == EPNETWORK_AP) return acquire(lease, "net-ap", status);
+    if (mode != EPNETWORK_STA) return -EINVAL;
+    char command[201], ssid[33];
+    int rc = profile(command, ssid);
+    return rc < 0 ? rc : acquire(lease, command, status);
+}
+
+int epnetwork_trial(const char *ssid, const char *password)
 {
     if (!ssid || !*ssid || strlen(ssid) > 32 || !password) return -EINVAL;
     size_t size = strlen(password);
@@ -164,8 +266,22 @@ int epnetwork_join(const char *ssid, const char *password)
     char name[65], secret[127] = "-", command[201];
     encode(ssid, name);
     if (size) encode(password, secret);
-    snprintf(command, sizeof(command), "wifi-sta %s %s", name, secret);
-    return control(command);
+    snprintf(command, sizeof(command), "net-sta %s %s", name, secret);
+    epnetwork_lease_t lease = {0};
+    epnetwork_status_t status;
+    int rc = acquire(&lease, command, &status);
+    if (rc < 0) return rc;
+    rc = epnetwork_release(&lease);
+    if (rc < 0) return rc;
+    char temp[] = EPNETWORK_PROFILE ".XXXXXX";
+    int fd = mkstemp(temp);
+    if (fd < 0) return -errno;
+    size = strlen(command);
+    if (write(fd, command, size) != (ssize_t)size || fsync(fd)) rc = -EIO;
+    if (close(fd)) rc = -EIO;
+    if (!rc && rename(temp, EPNETWORK_PROFILE)) rc = -errno;
+    if (rc) unlink(temp);
+    return rc;
 }
 
 static void escape_wifi(const char *value, char *escaped)
@@ -218,7 +334,7 @@ static bool append_query(char **out, size_t *space, const char *key, const char 
 
 int epnetwork_pair_qr(char *qr, size_t capacity)
 {
-    static const char prefix[] = "https://epm.iccmc.cc/pair#v=1";
+    static const char prefix[] = "https://epnext.iccmc.cc/pair#v=1";
     if (!qr || !capacity) return -EINVAL;
     *qr = 0;
     if (capacity < EPNETWORK_PAIR_QR_MAX) return -ENOSPC;
@@ -288,4 +404,86 @@ done:
     close(lock);
     if (rc < 0) memset(response, 0, sizeof(*response));
     return rc;
+}
+
+static int tcp_request(epnetwork_tcp_t *tcp, const char *op, char *reply)
+{
+    if (!tcp || !tcp->id) return -ENOTCONN;
+    char command[201];
+    int n = snprintf(command, sizeof(command), "net-tcp %08x %s", tcp->id, op);
+    if (n < 0 || n >= (int)sizeof(command)) return -EINVAL;
+    int rc = request(command, reply);
+    if (rc < 0) return rc;
+    return !strcmp(reply, "wait") ? -EAGAIN : 0;
+}
+
+int epnetwork_tcp_keepalive(epnetwork_tcp_t *tcp)
+{
+    char reply[REPLY_SIZE];
+    int rc = tcp_request(tcp, "status", reply);
+    return rc < 0 ? rc : strcmp(reply, "ok") ? -EPROTO : 0;
+}
+
+int epnetwork_tcp_close(epnetwork_tcp_t *tcp)
+{
+    if (!tcp || !tcp->id) return 0;
+    char reply[REPLY_SIZE];
+    int rc = tcp_request(tcp, "close", reply);
+    tcp->id = 0;
+    return rc < 0 ? rc : strcmp(reply, "ok") ? -EPROTO : 0;
+}
+
+int epnetwork_tcp_open(epnetwork_tcp_t *tcp, const epnetwork_lease_t *lease,
+                       const char *host, uint16_t port)
+{
+    if (!tcp || tcp->id || !lease || strlen(lease->token) != 32 || !port ||
+        !host || !*host || strlen(host) > 144 ||
+        strspn(host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-") != strlen(host))
+        return -EINVAL;
+    char command[201], reply[REPLY_SIZE];
+    snprintf(command, sizeof(command), "net-tcp open %s %u %s", lease->token, port, host);
+    int rc = request(command, reply);
+    if (rc < 0) return rc;
+    if (sscanf(reply, "tcp %8x", &tcp->id) != 1 || !tcp->id) return -EPROTO;
+    for (int i = 0; i < 150; ++i) {
+        rc = tcp_request(tcp, "status", reply);
+        if (rc != -EAGAIN) break;
+        nanosleep(&(struct timespec){.tv_nsec = 50000000}, NULL);
+    }
+    if (!rc && !strcmp(reply, "ok")) return 0;
+    epnetwork_tcp_close(tcp);
+    return rc == -EAGAIN ? -ETIMEDOUT : rc < 0 ? rc : -EPROTO;
+}
+
+int epnetwork_tcp_send(epnetwork_tcp_t *tcp, const void *buf, size_t length)
+{
+    if (!length) return 0;
+    if (!buf) return -EINVAL;
+    const uint8_t *p = buf;
+    const char digits[] = "0123456789abcdef";
+    char op[174] = "send ", reply[REPLY_SIZE];
+    if (length > 84) length = 84;
+    for (size_t i = 0; i < length; ++i) {
+        op[5+2*i] = digits[p[i] >> 4];
+        op[6+2*i] = digits[p[i] & 15];
+    }
+    int rc = tcp_request(tcp, op, reply);
+    if (rc < 0) return rc;
+    unsigned n;
+    return sscanf(reply, "sent %u", &n) == 1 && n && n <= length ? (int)n : -EPROTO;
+}
+
+int epnetwork_tcp_recv(epnetwork_tcp_t *tcp, void *buf, size_t length)
+{
+    if (!length) return 0;
+    if (!buf) return -EINVAL;
+    if (length > 1920) length = 1920;
+    char op[24], reply[REPLY_SIZE];
+    snprintf(op, sizeof(op), "pull %zu", length);
+    int rc = tcp_request(tcp, op, reply);
+    if (rc < 0) return rc;
+    if (!strcmp(reply, "eof")) return 0;
+    if (strncmp(reply, "data ", 5)) return -EPROTO;
+    size_t n = strlen(reply + 5) / 2;
+    return n && n <= length && decode(reply + 5, buf, n) ? (int)n : -EPROTO;
 }
