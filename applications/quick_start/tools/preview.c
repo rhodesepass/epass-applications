@@ -67,9 +67,10 @@ int main(int argc, char **argv)
     int w = argc > 3 ? atoi(argv[2]) : 360;
     int h = argc > 3 ? atoi(argv[3]) : 640;
     bool opening = argc > 4 && strcmp(argv[4], "opening") == 0;
+    bool slider = argc > 4 && strcmp(argv[4], "slider") == 0;
 
     lv_init();
-    lv_tick_set_cb(opening ? preview_clock : tick_ms);
+    lv_tick_set_cb((opening || slider) ? preview_clock : tick_ms);
     lv_display_t *disp = lv_display_create(w, h);
     lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
     uint8_t *fb = malloc((size_t)w * h * 2);
@@ -79,7 +80,7 @@ int main(int argc, char **argv)
 
     tutorial_platform_t plat;
     memset(&plat, 0, sizeof(plat));
-    plat.input.has_slider = opening || (argc > 4 && strcmp(argv[4], "slider") == 0);
+    plat.input.has_slider = opening || slider;
     if(opening) plat.display = disp;
     plat.width = w;
     plat.height = h;
@@ -107,12 +108,26 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    for(int page = 0; !tutorial_ui_should_exit(ui); page++) {
-        /* 给 VE 检测线程一点时间出结果 (host 上秒失败 → UNKNOWN) */
-        for(int i = 0; i < 30; i++) {
+    if(slider) {
+        for(int ms = 0; ms <= 3500; ms += 50) {
+            frame_time = (uint32_t)ms;
             tutorial_ui_tick(ui);
             lv_timer_handler();
-            nanosleep(&(struct timespec){ 0, 10000000 }, NULL);
+        }
+    }
+
+    for(int page = 0; !tutorial_ui_should_exit(ui); page++) {
+        if(slider) {
+            frame_time += 50;
+            tutorial_ui_tick(ui);
+            lv_timer_handler();
+        } else {
+            /* 给 VE 检测线程一点时间出结果 (host 上秒失败 → UNKNOWN) */
+            for(int i = 0; i < 30; i++) {
+                tutorial_ui_tick(ui);
+                lv_timer_handler();
+                nanosleep(&(struct timespec){ 0, 10000000 }, NULL);
+            }
         }
         lv_refr_now(NULL);
         char path[512];
@@ -120,6 +135,10 @@ int main(int argc, char **argv)
         if(!save_png(path, fb, w, h)) { fprintf(stderr, "write %s failed\n", path); return 1; }
         printf("%s\n", path);
         tutorial_ui_handle_key(ui, TUTORIAL_KEY_ENTER);
+        if(slider) {
+            frame_time += 450;
+            tutorial_ui_handle_key(ui, TUTORIAL_KEY_NONE);
+        }
     }
     tutorial_ui_destroy(ui);
     return 0;

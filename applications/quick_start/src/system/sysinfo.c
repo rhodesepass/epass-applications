@@ -5,6 +5,7 @@
 #include <dirent.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/utsname.h>
 #if !EPASS_PLATFORM_F1C && defined(__riscv)
 #include <epass_chip.h>
 #endif
@@ -64,6 +65,49 @@ sysinfo_boot_t sysinfo_parse_boot_source(const char *cmdline)
     return SYSINFO_BOOT_UNKNOWN;
 }
 
+bool sysinfo_format_sid(const uint8_t *raw, size_t len, char *out, size_t size)
+{
+    if(!raw || len < 16 || !out || size < 33) return false;
+    uint32_t w[4];
+    for(int i = 0; i < 4; ++i) {
+        const uint8_t *b = raw + i * 4;
+        w[i] = (uint32_t)b[0] | ((uint32_t)b[1] << 8) |
+               ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+    }
+    if(!(w[0] | w[1] | w[2] | w[3]) ||
+       (w[0] & w[1] & w[2] & w[3]) == UINT32_MAX)
+        return false;
+    snprintf(out, size, "%08x%08x%08x%08x", w[0], w[1], w[2], w[3]);
+    return true;
+}
+
+bool sysinfo_parse_bootinfo_key(const char *data, size_t len, const char *key,
+                                char *out, size_t size)
+{
+    if(!data || !key || !key[0] || !out || size < 2) return false;
+    size_t klen = strlen(key);
+    size_t pos = 0;
+    while(pos < len && data[pos] != '\0') {
+        size_t eol = pos;
+        while(eol < len && data[eol] != '\0' && data[eol] != '\n')
+            ++eol;
+        size_t line_len = eol - pos;
+        if(line_len > 0 && data[pos + line_len - 1] == '\r')
+            --line_len;
+        if(line_len > klen + 1 &&
+           memcmp(data + pos, key, klen) == 0 &&
+           data[pos + klen] == '=') {
+            size_t vlen = line_len - (klen + 1);
+            if(vlen >= size) vlen = size - 1;
+            memcpy(out, data + pos + klen + 1, vlen);
+            out[vlen] = '\0';
+            return out[0] != '\0';
+        }
+        pos = (eol < len && data[eol] == '\n') ? eol + 1 : eol;
+    }
+    return false;
+}
+
 bool sysinfo_read_model(char *buf, size_t size)
 {
     FILE *fp = fopen("/proc/device-tree/model", "r");
@@ -84,6 +128,48 @@ bool sysinfo_read_chip(char *buf, size_t size)
     (void)size;
     return false;
 #endif
+}
+
+bool sysinfo_read_sid(char *buf, size_t size)
+{
+    FILE *fp = fopen("/sys/bus/nvmem/devices/sunxi-sid0/nvmem", "rb");
+    if(!fp) return false;
+    uint8_t raw[16];
+    size_t n = fread(raw, 1, sizeof(raw), fp);
+    fclose(fp);
+    return sysinfo_format_sid(raw, n, buf, size);
+}
+
+bool sysinfo_read_platform(char *buf, size_t size)
+{
+    if(!buf || size < 2) return false;
+    FILE *fp = fopen("/proc/device-tree/chosen/srgn,bootinfo", "rb");
+    if(fp) {
+        char raw[768];
+        size_t n = fread(raw, 1, sizeof(raw), fp);
+        fclose(fp);
+        if(sysinfo_parse_bootinfo_key(raw, n, "platform", buf, size))
+            return true;
+    }
+    fp = fopen("/proc/device-tree/srgn,platform", "rb");
+    if(!fp) return false;
+    size_t n = fread(buf, 1, size - 1, fp);
+    fclose(fp);
+    if(n == 0) return false;
+    buf[n] = '\0';
+    size_t len = strlen(buf);
+    while(len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
+        buf[--len] = '\0';
+    return len > 0;
+}
+
+bool sysinfo_read_kernel(char *buf, size_t size)
+{
+    if(!buf || size < 2) return false;
+    struct utsname u;
+    if(uname(&u) != 0 || !u.release[0]) return false;
+    snprintf(buf, size, "%s", u.release);
+    return true;
 }
 
 static bool read_memory_reg_file(const char *path, unsigned *mb_out)

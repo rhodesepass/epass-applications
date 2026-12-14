@@ -2,6 +2,7 @@ set(APPLICATION_NAME quick_start)
 
 # 纯逻辑部分独立成库, 供单测复用 (device-tree 解析 / VE 判定不碰硬件)
 add_library(quick_start_core STATIC
+    src/system/device_ble.c
     src/system/device_report.c
     src/system/device_clock.c
     src/system/sysinfo.c

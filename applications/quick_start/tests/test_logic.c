@@ -1,3 +1,5 @@
+#include "device_ble.h"
+#include "device_report.h"
 #include "storage.h"
 #include "sysinfo.h"
 #include "ve_check.h"
@@ -165,6 +167,133 @@ static void test_storage_parse(void)
     assert(!storage_parse_nand_dmesg(NULL, buf, sizeof(buf)));
 }
 
+static void test_ble_parse(void)
+{
+    device_ble_pair_open_t open_info;
+    assert(device_ble_parse_pair_open(
+        "{\"id\":\"001122334455\",\"name\":\"莫斯提马的通行证\","
+        "\"default_name\":\"EPASS-4455\",\"ticket\":\"AAECAwQFBgcICQoLDA0ODw\",\"expires_in\":120}",
+        &open_info));
+    assert(strcmp(open_info.id, "001122334455") == 0);
+    assert(strcmp(open_info.name, "莫斯提马的通行证") == 0);
+    assert(strcmp(open_info.default_name, "EPASS-4455") == 0);
+    assert(strcmp(open_info.ticket, "AAECAwQFBgcICQoLDA0ODw") == 0);
+    assert(open_info.expires_in == 120);
+
+    char url[160];
+    assert(device_ble_format_pair_url(&open_info, url, sizeof(url)));
+    assert(strcmp(url, "https://epnext.iccmc.cc/pair#v=1&mode=ble&id=001122334455&ticket=AAECAwQFBgcICQoLDA0ODw") == 0);
+    assert(!device_ble_format_pair_url(&open_info, url, 20));
+
+    /* 转义引号与类似字段名的别名不应干扰后续字段提取 */
+    assert(device_ble_parse_pair_open(
+        "{\"id\":\"abcdef012345\",\"name\":\"test \\\"ticket\\\":\\\"bad\\\"\","
+        "\"default_name\":\"EPASS-2345\",\"ticket\":\"EBESExQVFhcYGRobHB0eHw\",\"expires_in\":95}",
+        &open_info));
+    assert(strcmp(open_info.name, "test \"ticket\":\"bad\"") == 0);
+    assert(strcmp(open_info.ticket, "EBESExQVFhcYGRobHB0eHw") == 0);
+    assert(open_info.expires_in == 95);
+
+    assert(!device_ble_parse_pair_open("{\"id\":\"\",\"ticket\":\"abc\"}", &open_info));
+    assert(!device_ble_parse_pair_open("local SPI only", &open_info));
+
+    device_ble_pair_status_t st;
+    assert(device_ble_parse_pair_status("{\"state\":\"waiting\",\"expires_in\":118}", &st));
+    assert(st.state == DEVICE_BLE_WAITING && st.expires_in == 118);
+
+    assert(device_ble_parse_pair_status(
+        "{\"state\":\"confirm\",\"session_id\":42,\"code\":\"048291\","
+        "\"client_name\":\"Pixel \\\"Pro\\\"\",\"expires_in\":27}",
+        &st));
+    assert(st.state == DEVICE_BLE_CONFIRM);
+    assert(st.session_id == 42);
+    assert(strcmp(st.code, "048291") == 0);
+    assert(strcmp(st.client_name, "Pixel \"Pro\"") == 0);
+    assert(st.expires_in == 27);
+
+    assert(device_ble_parse_pair_status(
+        "{\"state\":\"paired\",\"bond_id\":\"0102030405060708\",\"client_name\":\"MyPhone\"}",
+        &st));
+    assert(st.state == DEVICE_BLE_PAIRED);
+    assert(strcmp(st.bond_id, "0102030405060708") == 0);
+    assert(strcmp(st.client_name, "MyPhone") == 0);
+
+    assert(device_ble_parse_pair_status("{\"state\":\"idle\"}", &st));
+    assert(st.state == DEVICE_BLE_IDLE);
+    assert(!device_ble_parse_pair_status("{\"state\":\"unknown\"}", &st));
+
+    assert(device_ble_parse_bond_count("{\"bonds\":[]}") == 0);
+    assert(device_ble_parse_bond_count(
+        "{\"bonds\":[{\"slot\":0,\"bond_id\":\"0102030405060708\",\"client_name\":\"Phone\",\"created_s\":1,\"active\":true},"
+        "{\"slot\":1,\"bond_id\":\"1112131415161718\",\"client_name\":\" \\\"bond_id\\\":\\\"fake\\\" \",\"created_s\":2,\"active\":false}]}") == 2);
+    assert(device_ble_parse_bond_count("bad json") == -1);
+}
+
+static void test_sid_and_platform(void)
+{
+    const uint8_t raw[16] = {
+        0x00, 0x5e, 0x34, 0x12,
+        0x78, 0x56, 0xbc, 0x9a,
+        0xef, 0xcd, 0x01, 0x23,
+        0x45, 0x67, 0x89, 0xab,
+    };
+    char sid[40];
+    assert(sysinfo_format_sid(raw, sizeof(sid), sid, sizeof(sid)));
+    assert(strcmp(sid, "12345e009abc56782301cdefab896745") == 0);
+    assert(!sysinfo_format_sid(raw, 15, sid, sizeof(sid)));
+    assert(!sysinfo_format_sid(raw, 16, sid, 32));
+
+    const uint8_t zeros[16] = {0};
+    const uint8_t ones[16] = {
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    };
+    assert(!sysinfo_format_sid(zeros, sizeof(zeros), sid, sizeof(sid)));
+    assert(!sysinfo_format_sid(ones, sizeof(ones), sid, sizeof(sid)));
+
+    const char bootinfo[] =
+        "platform_hint=wrong\n"
+        "platform=srgncity\r\n"
+        "model=ArkEPassNext R0.6\n"
+        "empty=\n";
+    char val[32];
+    assert(sysinfo_parse_bootinfo_key(bootinfo, sizeof(bootinfo), "platform", val, sizeof(val)));
+    assert(strcmp(val, "srgncity") == 0);
+    assert(sysinfo_parse_bootinfo_key(bootinfo, sizeof(bootinfo), "model", val, sizeof(val)));
+    assert(strcmp(val, "ArkEPassNext R0.6") == 0);
+    assert(!sysinfo_parse_bootinfo_key(bootinfo, sizeof(bootinfo), "empty", val, sizeof(val)));
+    assert(!sysinfo_parse_bootinfo_key(bootinfo, sizeof(bootinfo), "missing", val, sizeof(val)));
+
+    bool iommu_warn = true;
+    char mem[48];
+    assert(device_report_format_memory_d1s(64, true, mem, sizeof(mem), &iommu_warn) == REPORT_NORMAL);
+    assert(strcmp(mem, "64MB/IOMMU ON") == 0 && !iommu_warn);
+    assert(device_report_format_memory_d1s(64, false, mem, sizeof(mem), &iommu_warn) == REPORT_WARN);
+    assert(strcmp(mem, "64MB/IOMMU OFF") == 0 && iommu_warn);
+    assert(device_report_format_memory_d1s(32, true, mem, sizeof(mem), &iommu_warn) == REPORT_WARN);
+    assert(strcmp(mem, "32MB/IOMMU ON") == 0 && !iommu_warn);
+    assert(device_report_format_memory_d1s(32, false, mem, sizeof(mem), &iommu_warn) == REPORT_WARN);
+    assert(strcmp(mem, "32MB/IOMMU OFF") == 0 && !iommu_warn);
+
+    char nand[64];
+    assert(device_report_format_nand_d1s(true, "Winbond/128MB", true, 0, 40, nand, sizeof(nand)) == REPORT_NORMAL);
+    assert(strcmp(nand, "Winbond/128MB BB:0/40") == 0);
+    assert(device_report_format_nand_d1s(true, "Winbond/128MB", true, 2, 38, nand, sizeof(nand)) == REPORT_NORMAL);
+    assert(strcmp(nand, "Winbond/128MB BB:2/40") == 0);
+    assert(device_report_format_nand_d1s(true, "Winbond/128MB", true, 40, 0, nand, sizeof(nand)) == REPORT_WARN);
+    assert(strcmp(nand, "Winbond/128MB BB:40/40") == 0);
+    assert(device_report_format_nand_d1s(true, "Winbond/128MB", false, 0, 0, nand, sizeof(nand)) == REPORT_WARN);
+    assert(strcmp(nand, "Winbond/128MB BB:--") == 0);
+    assert(device_report_format_nand_d1s(false, "", false, 0, 0, nand, sizeof(nand)) == REPORT_WARN);
+    assert(strcmp(nand, "未检出") == 0);
+
+    char kernel[64];
+    assert(sysinfo_read_kernel(kernel, sizeof(kernel)));
+    assert(kernel[0] != '\0');
+    assert(!sysinfo_read_kernel(NULL, sizeof(kernel)));
+    assert(!sysinfo_read_kernel(kernel, 1));
+}
+
 int main(void)
 {
     test_memory_reg_parse();
@@ -173,6 +302,8 @@ int main(void)
     test_ve_verdict();
     test_boot_source();
     test_storage_parse();
+    test_ble_parse();
+    test_sid_and_platform();
     printf("quick_start logic tests passed\n");
     return 0;
 }

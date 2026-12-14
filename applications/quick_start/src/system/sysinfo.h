@@ -29,11 +29,21 @@ typedef enum {
 /* 从内核 cmdline 判断启动介质 (SD 启动 root 在 mmcblk, NAND 在 ubi/mtd) */
 sysinfo_boot_t sysinfo_parse_boot_source(const char *cmdline);
 
+/* 16 字节 sunxi-sid efuse 原始数据 → 4 个小端 u32 拼成的 32 位十六进制字符串 */
+bool sysinfo_format_sid(const uint8_t *raw, size_t len, char *out, size_t size);
+
+/* 解析 BMC 注入的 /proc/device-tree/chosen/srgn,bootinfo 键值 (如 platform=srgncity) */
+bool sysinfo_parse_bootinfo_key(const char *data, size_t len, const char *key,
+                                char *out, size_t size);
+
 /* ---- 带 IO 的封装 ---- */
 
 /* /proc/device-tree/model, NUL 结尾 */
 bool sysinfo_read_model(char *buf, size_t size);
 bool sysinfo_read_chip(char *buf, size_t size);
+bool sysinfo_read_sid(char *buf, size_t size);
+bool sysinfo_read_platform(char *buf, size_t size);
+bool sysinfo_read_kernel(char *buf, size_t size);
 
 /* 物理内存 MB: device-tree memory/reg 或 memory@<addr>/reg 优先, 回退 /proc/meminfo MemTotal */
 bool sysinfo_read_memory_mb(unsigned *mb_out);

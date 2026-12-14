@@ -1,4 +1,5 @@
 #include "d1s_guide.h"
+#include "../system/device_ble.h"
 #include "../system/device_clock.h"
 #include "../system/device_report.h"
 #include "media_ui.h"
@@ -13,31 +14,52 @@
 enum {
     BASE = 0x0a0d13, PANEL = 0x0f131b, INK = 0xeef1f5, MUTED = 0xa3acb9,
     EDGE = 0x2f3a4e, STEEL = 0x68768a, GRID = 0x1b222e,
-    AMBER = 0xffa11f, BLUE = 0x3f9dff
+    AMBER = 0xffa11f, BLUE = 0x3f9dff, GREEN = 0x62c96a
 };
 
 typedef struct {
     const char *title, *section, *image, *text, *note;
 } guide_page_t;
 
-enum { PAGE_HARDWARE, PAGE_CONTROLS, PAGE_CLOCK };
+enum { PAGE_CONTROLS, PAGE_HARDWARE, PAGE_PAIR, PAGE_CLOCK, PAGE_PLAYBACK };
 
 static const guide_page_t pages[] = {
+    [PAGE_CONTROLS] = {"操作指引", "CONTROLS", NULL,
+                       "通过机身右侧的触摸滑条移动、确认与返回，滑条上方为电源键。",
+                       "下滑或轻触进入下一页；后续页面可上滑或长按返回。"},
     [PAGE_HARDWARE] = {"设备信息", "HARDWARE", NULL, "", "本项目是开源的自由硬件与软件\ngithub.com/rhodesepass"},
-    [PAGE_CONTROLS] = {"按键介绍", "CONTROLS", NULL, "单击右上角电源键打开主菜单。",
-                       "上滑回到上一页，下滑进入下一页。轻触继续，长按返回上一页。"},
+    [PAGE_PAIR] = {"配对手机", "MOBILE APP", NULL,
+                   "扫码下载 ePass Next 管理器并配对手机，配对后自动校时。",
+                   "也可跳过，之后在「设置 › 连接与设备 › 蓝牙与设备」配对。"},
     [PAGE_CLOCK] = {"日期和时间", "DATE & TIME", NULL,
-                    "开启自动校时后，连接 App 或管理网页时会自动校时。", "滑动选择，轻触确认。"},
-    {"播放页", "PLAYBACK", "playback.jpg", "播放当前选中的干员展示内容。", NULL},
-    {"主菜单", "MAIN MENU", "menu.jpg", "沿滑条移动右侧选框，轻触进入所选页面。", NULL},
-    {"干员", "OPERATORS", "operators.jpg", "从已安装的干员中选一名，确认后返回播放页。", NULL},
-    {"扩列图", "PROFILE CARD", "profile.jpg", "显示个人扩列图，也可双击电源键直接打开。", NULL},
-    {"应用", "APPLICATIONS", "apps.jpg", "浏览设备上已安装的应用，选中后轻触启动。", NULL},
-    {"文件", "FILES", "files.jpg", "浏览设备存储中的目录和文件。", NULL},
-    {"设置", "SETTINGS", "settings.jpg", "调整屏幕亮度、干员播放方式和界面主题。", NULL},
-    {"设备", "DEVICE STATUS", "device.jpg", "查看通行证的存储、电源和系统信息。", NULL},
-    {"管理 APP", "MANAGER", NULL, "扫描二维码打开 ePass Next 管理器，查看使用文档和手机配对说明。",
-     "轻触完成，退出快速上手。"}
+                    "开启自动校时后，连接手机 App 或管理网页时会自动校时。", "滑动选择，轻触确认。"},
+    [PAGE_PLAYBACK] = {"播放页", "PLAYBACK", "playback.jpg",
+                       "循环播放干员动态立绘，并叠加对应主题的通行证信息层。",
+                       "单击电源键打开主菜单，双击查看扩列图，长按关机。"},
+    {"主菜单", "MAIN MENU", "menu.jpg",
+     "沿滑条移动选框并轻触进入；左上角显示无线与电量状态。",
+     "单击电源键或长按滑条返回播放页。"},
+    {"干员", "OPERATORS", "operators.jpg",
+     "切换展示干员；手机 App 可下载在线素材或裁剪视频上传。",
+     "按住滑条约 1.2 秒可调整顺序或删除干员。"},
+    {"扩列图", "PROFILE CARD", "profile.jpg",
+     "展示个人扩列图，播放页双击电源键即可快速打开。",
+     "上下滑动切换图片，可通过手机 App 制作并无线上传。"},
+    {"擦身通信", "STREETPASS", "streetpass.jpg",
+     "无需联网，与附近通行证离线交换像素徽章、昵称与签名。",
+     "可在本机或手机 App 绘制徽章、翻阅名册，支持关机擦身。"},
+    {"应用", "APPLICATIONS", "apps.jpg",
+     "启动无线副屏、音乐、终端与游戏，也可由手机 App 安装应用。",
+     "按住约 1.2 秒可排序、卸载或设自启；可从 App 发起手机投屏。"},
+    {"文件", "FILES", "files.jpg",
+     "浏览系统盘与数据盘目录，轻触媒体或文档调起对应应用。",
+     "支持手机 App 无线传输，或电脑打开 epnext.iccmc.cc 经 USB 管理。"},
+    {"设置", "SETTINGS", "settings.jpg",
+     "调节亮度，管理外观、播放、Wi-Fi、蓝牙配对、USB 与更新。",
+     "开启飞行模式会关闭所有无线与擦身广播；支持手机远程设置。"},
+    {"设备", "DEVICE STATUS", "device.jpg",
+     "查看系统盘与数据盘容量、预计续航、电源状态和系统版本。",
+     "后续可在「应用」重看快速上手。轻触完成，进入主界面。"}
 };
 
 enum { PAGE_COUNT = sizeof(pages) / sizeof(pages[0]) };
@@ -70,6 +92,14 @@ struct d1s_guide {
     enum { STILL, LEAVING, ENTERING } phase;
     uint32_t phase_start;
     int direction;
+    device_ble_pair_open_t pair_info;
+    lv_obj_t *pair_qr;
+    uint32_t pair_session_id, pair_polled, pair_sync_since;
+    int pair_confirm_focus, pair_bonds;
+    bool pair_open, pair_confirming;
+    bool pair_sync_waiting, phone_paired, clock_skipped;
+    char pair_code[8], pair_peer[48];
+    const char *pair_feedback;
     lv_obj_t *clock_value;
     int clock_focus, clock_field, clock_offset, clock_automatic;
     uint32_t clock_checked;
@@ -124,47 +154,283 @@ static lv_obj_t *picture(d1s_guide_t *g, lv_obj_t *parent, const char *name,
 static void controls(d1s_guide_t *g)
 {
     lv_obj_t *plate = g->plate;
-    box(g, plate, 20, 64, 152, 268, STEEL);
-    box(g, plate, 21, 65, 150, 266, PANEL);
-    picture(g, plate, "playback.jpg", 25, 70, 142, 256);
-    box(g, plate, 172, 79, 4, 21, AMBER);
-    box(g, plate, 172, 132, 4, 106, BLUE);
-    box(g, plate, 179, 88, 15, 1, AMBER);
-    box(g, plate, 179, 215, 15, 1, BLUE);
-    label(g, plate, "电源键", BODY, AMBER, 196, 74, 110, LV_TEXT_ALIGN_LEFT);
-    label(g, plate, "机身右上角", NOTE, MUTED, 196, 101, 110, LV_TEXT_ALIGN_LEFT);
-    label(g, plate, "触摸滑条", BODY, BLUE, 196, 201, 110, LV_TEXT_ALIGN_LEFT);
-    label(g, plate, "上滑 · 下滑", NOTE, MUTED, 196, 228, 110, LV_TEXT_ALIGN_LEFT);
+    picture(g, plate, "pass-terminal.png", 22, 88, 112, 220);
+    box(g, plate, 132, 116, 4, 14, AMBER);
+    box(g, plate, 132, 140, 4, 65, BLUE);
+    box(g, plate, 139, 123, 19, 1, AMBER);
+    box(g, plate, 139, 196, 19, 1, BLUE);
+    label(g, plate, "电源键", BODY, AMBER, 163, 112, 150, LV_TEXT_ALIGN_LEFT);
+    lv_obj_t *power = label(g, plate, "机身右侧上方\n单击菜单 · 长按关机", NOTE, MUTED,
+                            163, 137, 150, LV_TEXT_ALIGN_LEFT);
+    lv_obj_set_style_text_line_space(power, px(g, 4), 0);
+    label(g, plate, "触摸滑条", BODY, BLUE, 163, 185, 150, LV_TEXT_ALIGN_LEFT);
+    lv_obj_t *gestures = label(g, plate,
+                               "上下滑动：移动 / 翻页\n轻触：确认 / 进入\n长按：返回 / 取消",
+                               NOTE, MUTED, 163, 210, 150, LV_TEXT_ALIGN_LEFT);
+    lv_obj_set_style_text_line_space(gestures, px(g, 4), 0);
 }
 
 static void specs(d1s_guide_t *g)
 {
-    static const int colors[] = {INK, 0x62c96a, AMBER, MUTED};
+    static const int colors[] = {INK, GREEN, AMBER, MUTED};
     device_report_t report;
     device_report_read(&report, g->platform->width, g->platform->height);
     lv_obj_t *table = box(g, g->plate, 8, 0, 308, 396, PANEL);
     int y = 0;
     for(int i = 0; i < REPORT_ROWS; ++i) {
         const report_row_t *row = &report.rows[i];
+        bool is_sid = (i == REPORT_SID);
         box(g, table, 0, y, 308, 1, i == 0 ? STEEL : EDGE);
-        label(g, table, row->caption, NOTE, MUTED, 9, y+8, 65, LV_TEXT_ALIGN_LEFT);
-        lv_obj_t *value = label(g, table, row->value, BODY, colors[row->status],
-                                80, y+6, 219, LV_TEXT_ALIGN_RIGHT);
-        lv_obj_update_layout(value);
-        y += 14 + lv_obj_get_height(value) * 360 / g->platform->width;
-        if(i == REPORT_NAND && report.nand_detail[0]) {
-            label(g, table, report.nand_detail, NOTE, report.nand_warning ? AMBER : MUTED,
-                  9, y, 290, LV_TEXT_ALIGN_LEFT);
-            lv_obj_t *note = label(g, table, NAND_BAD_BLOCK_NOTE, NOTE, MUTED,
-                                   9, y+23, 290, LV_TEXT_ALIGN_LEFT);
-            lv_obj_update_layout(note);
-            y += 30 + lv_obj_get_height(note) * 360 / g->platform->width;
+        label(g, table, row->caption, NOTE, MUTED, 9, y+8, is_sid ? 32 : 65, LV_TEXT_ALIGN_LEFT);
+        lv_obj_t *value;
+        const char *slash = (i == REPORT_MEMORY && report.mem_iommu_warn)
+            ? strchr(row->value, '/') : NULL;
+        if(slash) {
+            char markup[112];
+            int prefix = (int)(slash - row->value + 1);
+            snprintf(markup, sizeof(markup), "%.*s#ffa11f %s#",
+                     prefix, row->value, slash + 1);
+            value = label(g, table, markup, BODY, INK,
+                          80, y+6, 219, LV_TEXT_ALIGN_RIGHT);
+            lv_label_set_recolor(value, true);
+        } else if(is_sid) {
+            value = label(g, table, row->value, NOTE, colors[row->status],
+                          42, y+8, 257, LV_TEXT_ALIGN_RIGHT);
+        } else {
+            value = label(g, table, row->value, BODY, colors[row->status],
+                          80, y+6, 219, LV_TEXT_ALIGN_RIGHT);
         }
+        lv_obj_update_layout(value);
+        int row_h = (is_sid ? 16 : 14) + lv_obj_get_height(value) * 360 / g->platform->width;
+        y += LV_MAX(34, row_h);
     }
     box(g, table, 0, y, 308, 1, STEEL);
     place(g, table, 8, (396-y-1)/2, 308, y+1);
     lv_label_set_text(g->text, report.warning ? REPORT_WARNING : REPORT_PASSED);
     lv_obj_set_style_text_color(g->text, lv_color_hex(report.warning ? AMBER : colors[REPORT_OK]), 0);
+}
+
+static bool is_clock_valid(void)
+{
+    int automatic, offset;
+    struct tm local;
+    return device_clock_read(&local, &automatic, &offset);
+}
+
+static void close_pair_window(d1s_guide_t *g)
+{
+    if (g->pair_open) {
+        (void)device_ble_pair_close();
+        g->pair_open = false;
+    }
+    g->pair_confirming = false;
+}
+
+static void open_pair_window(d1s_guide_t *g)
+{
+    close_pair_window(g);
+    g->pair_polled = lv_tick_get();
+    if (device_ble_pair_open(&g->pair_info))
+        g->pair_open = true;
+}
+
+static const char *pair_device_name(const d1s_guide_t *g)
+{
+    if (g->pair_info.name[0]) return g->pair_info.name;
+    if (g->pair_info.default_name[0]) return g->pair_info.default_name;
+    return "ePass Next";
+}
+
+static void draw_pair(d1s_guide_t *g)
+{
+    g->pair_qr = NULL;
+    lv_obj_clean(g->plate);
+
+    if (g->pair_confirming) {
+        char pretty[16], peer[80];
+        if (strlen(g->pair_code) == 6)
+            snprintf(pretty, sizeof(pretty), "%.3s %.3s", g->pair_code, g->pair_code + 3);
+        else
+            snprintf(pretty, sizeof(pretty), "%s", g->pair_code);
+        snprintf(peer, sizeof(peer), "请求设备：%s", g->pair_peer[0] ? g->pair_peer : "手机");
+        label(g, g->plate, "核对蓝牙配对码", BODY, MUTED, 8, 42, 308, LV_TEXT_ALIGN_CENTER);
+        label(g, g->plate, pretty, TITLE, AMBER, 8, 82, 308, LV_TEXT_ALIGN_CENTER);
+        label(g, g->plate, peer, BODY, INK, 8, 144, 308, LV_TEXT_ALIGN_CENTER);
+        label(g, g->plate, "确认手机显示相同 6 位数字", NOTE, MUTED, 8, 178, 308, LV_TEXT_ALIGN_CENTER);
+        const char *const choices[] = {"拒绝", "确认配对"};
+        for (int i = 0; i < 2; ++i) {
+            int y = 236 + 56 * i;
+            box(g, g->plate, 17, y, 290, 44, PANEL);
+            if (i == g->pair_confirm_focus) box(g, g->plate, 17, y, 3, 44, AMBER);
+            label(g, g->plate, choices[i], BODY, i == g->pair_confirm_focus ? AMBER : INK,
+                  31, y + 10, 259, LV_TEXT_ALIGN_LEFT);
+        }
+        return;
+    }
+
+    char qr_url[160];
+    bool has_qr = g->pair_open && device_ble_format_pair_url(&g->pair_info, qr_url, sizeof(qr_url));
+    bool synced = (g->phone_paired || g->pair_bonds > 0) && is_clock_valid();
+    const char *skip_text = synced ? "继续（已完成校时）" : "跳过，稍后在设置中配对";
+
+    if (has_qr) {
+        lv_obj_t *panel = box(g, g->plate, 60, 18, 204, 204, 0xffffff);
+        g->pair_qr = lv_qrcode_create(panel);
+        lv_qrcode_set_size(g->pair_qr, px(g, 180));
+        lv_qrcode_set_dark_color(g->pair_qr, lv_color_black());
+        lv_qrcode_set_light_color(g->pair_qr, lv_color_white());
+        lv_qrcode_update(g->pair_qr, qr_url, (uint32_t)strlen(qr_url));
+        lv_obj_center(g->pair_qr);
+
+        char line1[96];
+        snprintf(line1, sizeof(line1), "%s · 等待扫码配对", pair_device_name(g));
+        label(g, g->plate, line1, BODY, INK, 8, 236, 308, LV_TEXT_ALIGN_CENTER);
+        label(g, g->plate, g->pair_feedback ? g->pair_feedback : "未安装管理器时，扫码会自动打开下载页面",
+              NOTE, g->pair_feedback ? AMBER : MUTED, 8, 264, 308, LV_TEXT_ALIGN_CENTER);
+    } else if (g->pair_sync_waiting || g->phone_paired) {
+        char peer[96];
+        snprintf(peer, sizeof(peer), "已配对：%s", g->pair_peer[0] ? g->pair_peer : "手机");
+        label(g, g->plate, peer, TITLE, GREEN, 8, 96, 308, LV_TEXT_ALIGN_CENTER);
+        label(g, g->plate, g->pair_sync_waiting ? "正在同步手机时间…" : "蓝牙配对已完成",
+              BODY, g->pair_sync_waiting ? AMBER : MUTED, 8, 154, 308, LV_TEXT_ALIGN_CENTER);
+    } else {
+        label(g, g->plate, "获取蓝牙配对码…", TITLE, INK, 8, 96, 308, LV_TEXT_ALIGN_CENTER);
+        label(g, g->plate, g->pair_feedback ? g->pair_feedback : "请确认未开启飞行模式，将自动重试获取",
+              NOTE, g->pair_feedback ? AMBER : MUTED, 8, 154, 308, LV_TEXT_ALIGN_CENTER);
+    }
+
+    box(g, g->plate, 17, 312, 290, 45, PANEL);
+    box(g, g->plate, 17, 312, 3, 45, AMBER);
+    label(g, g->plate, skip_text, BODY, AMBER, 31, 322, 259, LV_TEXT_ALIGN_LEFT);
+}
+
+static bool pair_key(d1s_guide_t *g, tutorial_key_t key)
+{
+    if (g->pair_sync_waiting) {
+        if (key == TUTORIAL_KEY_ENTER || key == TUTORIAL_KEY_NEXT) {
+            g->pair_sync_waiting = false;
+            g->clock_skipped = is_clock_valid();
+            g->page = g->clock_skipped ? PAGE_PLAYBACK : PAGE_CLOCK;
+        } else if (key == TUTORIAL_KEY_BACK) {
+            g->pair_sync_waiting = false;
+            g->page = PAGE_HARDWARE;
+        }
+        return true;
+    }
+    if (g->pair_confirming) {
+        if (key == TUTORIAL_KEY_PREV || key == TUTORIAL_KEY_NEXT) {
+            g->pair_confirm_focus = g->pair_confirm_focus ? 0 : 1;
+        } else if (key == TUTORIAL_KEY_BACK) {
+            (void)device_ble_pair_confirm(g->pair_session_id, false);
+            g->pair_confirming = false;
+            g->pair_feedback = "已拒绝配对请求";
+        } else if (key == TUTORIAL_KEY_ENTER) {
+            bool accept = g->pair_confirm_focus == 1;
+            bool ok = device_ble_pair_confirm(g->pair_session_id, accept);
+            g->pair_confirming = false;
+            if (accept && ok) {
+                g->pair_open = false;
+                g->phone_paired = true;
+                g->pair_sync_waiting = true;
+                g->pair_sync_since = lv_tick_get();
+                g->pair_polled = g->pair_sync_since;
+            } else {
+                g->pair_feedback = accept ? "配对确认已过期，正在重新获取" : "已拒绝配对请求";
+            }
+        }
+        draw_pair(g);
+        return true;
+    }
+
+    g->pair_feedback = NULL;
+    if (key == TUTORIAL_KEY_PREV || key == TUTORIAL_KEY_BACK) {
+        close_pair_window(g);
+        return false;
+    }
+    if (key == TUTORIAL_KEY_ENTER || key == TUTORIAL_KEY_NEXT) {
+        close_pair_window(g);
+        if ((g->phone_paired || g->pair_bonds > 0) && is_clock_valid()) {
+            g->clock_skipped = true;
+            g->page = PAGE_PLAYBACK;
+            return true;
+        }
+        g->clock_skipped = false;
+        return false;
+    }
+    return true;
+}
+
+static void pair_tick(d1s_guide_t *g)
+{
+    if (g->pair_sync_waiting) {
+        if (lv_tick_elaps(g->pair_polled) < 150) return;
+        g->pair_polled = lv_tick_get();
+        if (is_clock_valid() && lv_tick_elaps(g->pair_sync_since) >= 350) {
+            g->pair_sync_waiting = false;
+            g->clock_skipped = true;
+            g->page = PAGE_PLAYBACK;
+        } else if (lv_tick_elaps(g->pair_sync_since) >= 3500) {
+            g->pair_sync_waiting = false;
+            g->clock_skipped = false;
+            g->page = PAGE_CLOCK;
+        }
+        return;
+    }
+
+    if (g->phone_paired) return;
+
+    if (!g->pair_open) {
+        if (lv_tick_elaps(g->pair_polled) < 1500) return;
+        open_pair_window(g);
+        if (g->pair_open) {
+            g->pair_feedback = NULL;
+            draw_pair(g);
+        }
+        return;
+    }
+
+    if (lv_tick_elaps(g->pair_polled) < 350) return;
+    g->pair_polled = lv_tick_get();
+
+    device_ble_pair_status_t st;
+    if (!device_ble_pair_status(&st)) return;
+
+    if (st.state == DEVICE_BLE_CONFIRM) {
+        if (!g->pair_confirming || g->pair_session_id != st.session_id) {
+            g->pair_confirming = true;
+            g->pair_session_id = st.session_id;
+            snprintf(g->pair_code, sizeof(g->pair_code), "%s", st.code);
+            snprintf(g->pair_peer, sizeof(g->pair_peer), "%s",
+                     st.client_name[0] ? st.client_name : "手机");
+            g->pair_confirm_focus = 1;
+            draw_pair(g);
+        }
+    } else if (st.state == DEVICE_BLE_PAIRED) {
+        g->pair_open = false;
+        g->pair_confirming = false;
+        g->phone_paired = true;
+        snprintf(g->pair_peer, sizeof(g->pair_peer), "%s",
+                 st.client_name[0] ? st.client_name : "手机");
+        g->pair_sync_waiting = true;
+        g->pair_sync_since = lv_tick_get();
+        g->pair_polled = g->pair_sync_since;
+        draw_pair(g);
+    } else if (st.state == DEVICE_BLE_IDLE) {
+        g->pair_open = false;
+        bool was_confirming = g->pair_confirming;
+        g->pair_confirming = false;
+        open_pair_window(g);
+        char qr_url[160];
+        if (g->pair_open && !was_confirming && g->pair_qr &&
+            device_ble_format_pair_url(&g->pair_info, qr_url, sizeof(qr_url))) {
+            lv_qrcode_update(g->pair_qr, qr_url, (uint32_t)strlen(qr_url));
+        } else {
+            draw_pair(g);
+        }
+    } else if (g->pair_confirming) {
+        g->pair_confirming = false;
+        draw_pair(g);
+    }
 }
 
 static void draw_clock(d1s_guide_t *g)
@@ -250,28 +516,31 @@ static bool clock_key(d1s_guide_t *g, tutorial_key_t key)
 static void show(d1s_guide_t *g)
 {
     const guide_page_t *page = &pages[g->page];
+    if(g->page != PAGE_PAIR) {
+        close_pair_window(g);
+        g->pair_sync_waiting = false;
+    }
+    g->pair_qr = NULL;
     lv_obj_clean(g->plate);
     lv_label_set_text(g->text, page->text);
     lv_obj_set_style_text_color(g->text, lv_color_hex(INK), 0);
     if(page->image) picture(g, g->plate, page->image, 54, 6, 216, 384);
     else if(g->page == PAGE_CONTROLS) controls(g);
     else if(g->page == PAGE_HARDWARE) specs(g);
+    else if(g->page == PAGE_PAIR) {
+        g->pair_confirming = false;
+        g->pair_confirm_focus = 1;
+        g->pair_sync_waiting = false;
+        g->pair_feedback = NULL;
+        g->pair_bonds = device_ble_bond_count();
+        open_pair_window(g);
+        draw_pair(g);
+    }
     else if(g->page == PAGE_CLOCK) {
         g->clock_focus = CLOCK_NEXT;
         g->clock_editing = false;
         g->clock_feedback = NULL;
         draw_clock(g);
-    }
-    else {
-        static const char url[] = "https://epnext.iccmc.cc/app";
-        lv_obj_t *panel = box(g, g->plate, 46, 66, 232, 232, 0xffffff);
-        lv_obj_t *qr = lv_qrcode_create(panel);
-        lv_qrcode_set_size(qr, px(g, 180));
-        lv_qrcode_set_dark_color(qr, lv_color_black());
-        lv_qrcode_set_light_color(qr, lv_color_white());
-        lv_qrcode_update(qr, url, sizeof(url) - 1);
-        lv_obj_center(qr);
-        label(g, g->plate, url, BODY, INK, 0, 305, 324, LV_TEXT_ALIGN_CENTER);
     }
     lv_label_set_text(g->section, page->section);
     lv_label_set_text(g->title, page->title);
@@ -630,6 +899,7 @@ bool d1s_guide_handle_key(d1s_guide_t *g, tutorial_key_t key)
         if(key == TUTORIAL_KEY_ENTER || key == TUTORIAL_KEY_NEXT) reveal_lesson(g);
         return false;
     }
+    if(key == TUTORIAL_KEY_NONE && !g->exit_requested) return false;
     if(key == TUTORIAL_KEY_ENTER && g->page == PAGE_COUNT-1) g->exit_requested = true;
     if(g->exit_requested) {
         if(g->phase != STILL || g->shown != g->page) return false;
@@ -650,11 +920,14 @@ bool d1s_guide_handle_key(d1s_guide_t *g, tutorial_key_t key)
                                   g->platform->chrome_display : g->platform->display);
         return ms == 400;
     }
+    if(g->page == PAGE_PAIR && g->shown == PAGE_PAIR && pair_key(g, key)) return false;
     if(g->page == PAGE_CLOCK && g->shown == PAGE_CLOCK && clock_key(g, key)) return false;
     if((key == TUTORIAL_KEY_NEXT || key == TUTORIAL_KEY_ENTER) && g->page < PAGE_COUNT-1)
         ++g->page;
-    if((key == TUTORIAL_KEY_PREV || key == TUTORIAL_KEY_BACK) && g->page > 0)
-        --g->page;
+    if((key == TUTORIAL_KEY_PREV || key == TUTORIAL_KEY_BACK) && g->page > 0) {
+        if(g->page == PAGE_PLAYBACK && g->clock_skipped) g->page = PAGE_PAIR;
+        else --g->page;
+    }
     return false;
 }
 
@@ -745,6 +1018,8 @@ void d1s_guide_tick(d1s_guide_t *g)
     }
     media_touch_update(&g->feedback, &g->platform->input);
     transition_tick(g);
+    if(g->page == PAGE_PAIR && g->shown == PAGE_PAIR && g->phase == STILL)
+        pair_tick(g);
     if(g->page == PAGE_CLOCK && g->shown == PAGE_CLOCK && !g->clock_editing &&
        lv_tick_elaps(g->clock_checked) >= 500) {
         int automatic, offset;
@@ -760,6 +1035,7 @@ void d1s_guide_tick(d1s_guide_t *g)
 
 void d1s_guide_destroy(d1s_guide_t *g)
 {
+    close_pair_window(g);
 #ifdef QUICK_START_INTRO_VIDEO
     if(g->video) intro_video_destroy(g->video);
 #endif
