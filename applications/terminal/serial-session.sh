@@ -100,6 +100,9 @@ echo otg-off >"$power/bmc_control" || fail 'BMC 不支持 OTG 控制或暂时无
 reply=$(usbaioctl status) || fail '无法连接 USB 管理器。'
 prior=${reply#*func=}
 prior=${prior%% *}
+case "$reply" in
+    *" state=RETRYING "*) prior=greeter ;;
+esac
 detached=1
 usbaioctl none || fail '释放 USB gadget 失败。'
 host=1
