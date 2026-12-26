@@ -22,6 +22,7 @@ static const char *const menu_names[MENU_COUNT] = {
 };
 typedef struct {
     lv_obj_t *row, *number, *name, *arrow;
+    bool styled, active;
 } popup_row_t;
 
 struct music_ui {
@@ -41,6 +42,8 @@ struct music_ui {
     lv_obj_t *lyric, *next_lyric, *status, *time, *bar;
     lv_obj_t *popup, *editor, *editor_title, *editor_value, *editor_bar;
     popup_row_t rows[VISIBLE_ROWS];
+    view_t rendered_view;
+    int first_row;
     lv_obj_t *sheet, *sheet_title, *page, *page_rows[LYRICS_PER_PAGE];
 };
 
@@ -224,8 +227,21 @@ static void set_cover(music_ui_t *ui, const char *path)
     media_visible(ui->image, loaded);
 }
 
+static void set_scrolling(music_ui_t *ui, bool enabled)
+{
+    lv_obj_t *labels[] = {ui->title, ui->artist};
+    for (size_t i = 0; i < 2; ++i) {
+        lv_anim_t *anim = lv_anim_get(labels[i], NULL);
+        if (!anim) continue;
+        if (enabled) lv_anim_resume(anim);
+        else lv_anim_pause(anim);
+    }
+}
+
 static void set_view(music_ui_t *ui, view_t view)
 {
+    if ((ui->view == NOW_PLAYING) != (view == NOW_PLAYING))
+        set_scrolling(ui, view == NOW_PLAYING);
     ui->view = view;
     media_visible(ui->popup, view == MENU || view == QUEUE);
     media_visible(ui->editor, view == VOLUME || view == SEEK);
@@ -252,13 +268,24 @@ static void render_menu(music_ui_t *ui)
 {
     int count = ui->view == MENU ? MENU_COUNT : (int)ui->count;
     int first = LV_CLAMP(0, ui->selected - VISIBLE_ROWS / 2, LV_MAX(0, count - VISIBLE_ROWS));
+    bool changed = ui->rendered_view != ui->view || ui->first_row != first;
     bool dark = lv_color_luminance(ui->media.bg) < 128;
     for (int i = 0; i < VISIBLE_ROWS; ++i) {
         int index = first + i;
         popup_row_t *row = &ui->rows[i];
-        media_visible(row->row, index < count);
+        if (changed) media_visible(row->row, index < count);
         if (index >= count) continue;
+        char value[32];
+        if (changed) {
+            lv_label_set_text_fmt(row->number, "%02d", index + 1);
+            lv_label_set_text(row->name, item_name(ui, index, value, sizeof(value)));
+        } else if (ui->view == MENU && (index == MENU_TOGGLE || index == MENU_VOLUME)) {
+            set_text(row->name, item_name(ui, index, value, sizeof(value)));
+        }
         bool active = index == ui->selected;
+        if (row->styled && row->active == active) continue;
+        row->styled = true;
+        row->active = active;
         lv_color_t bg = dark ? (active ? ui->media.surface : ui->media.bg)
                              : (active ? ui->media.accent : ui->media.surface);
         lv_obj_set_style_bg_color(row->row, bg, 0);
@@ -267,10 +294,9 @@ static void render_menu(music_ui_t *ui)
         lv_obj_set_style_outline_width(row->row, active ? px(ui, 2) : 0, 0);
         lv_obj_set_style_outline_pad(row->row, -px(ui, 2), 0);
         media_visible(row->arrow, active);
-        char value[32];
-        lv_label_set_text_fmt(row->number, "%02d", index + 1);
-        lv_label_set_text(row->name, item_name(ui, index, value, sizeof(value)));
     }
+    ui->rendered_view = ui->view;
+    ui->first_row = first;
 }
 
 static void open_menu(music_ui_t *ui, view_t view, int selected)
@@ -308,6 +334,8 @@ void music_ui_set_track(music_ui_t *ui, size_t index, const music_metadata_t *me
     lv_label_set_text(ui->title, metadata && metadata->title && *metadata->title ?
                       metadata->title : name);
     lv_label_set_text(ui->artist, metadata && metadata->artist ? metadata->artist : "");
+    /* A track change can recreate label animations while the menu stays open. */
+    if (ui->view != NOW_PLAYING) set_scrolling(ui, false);
     set_cover(ui, metadata ? metadata->cover_path : NULL);
 }
 

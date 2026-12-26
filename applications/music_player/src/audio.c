@@ -150,10 +150,11 @@ static audio_sink_t *sink_open(unsigned rate, unsigned channels)
 {
     struct pcm_config config = {
         .channels = channels, .rate = rate, .format = PCM_FORMAT_S16_LE,
-        .period_size = 512, .period_count = 4, .start_threshold = 1, .avail_min = 1
+        .period_size = 512, .period_count = 4, .start_threshold = 1, .avail_min = 512
     };
     audio_sink_t *sink = pcm_open(0, 0, PCM_OUT | PCM_NONBLOCK, &config);
-    if (sink && !pcm_is_ready(sink)) {
+    /* poll reports an error in SETUP, before the first write can auto-prepare. */
+    if (sink && (!pcm_is_ready(sink) || pcm_prepare(sink) != 0)) {
         fprintf(stderr, "music_player: %s\n", pcm_get_error(sink));
         pcm_close(sink);
         return NULL;
@@ -163,6 +164,11 @@ static audio_sink_t *sink_open(unsigned rate, unsigned channels)
 
 static int sink_write(audio_sink_t *sink, int16_t *data, unsigned frames)
 {
+    /* Wait for one period without blocking pause/seek on a stalled device.
+     * Let pcm_writei handle XRUN recovery as it does for normal writes. */
+    int ready = pcm_wait(sink, 16);
+    if (ready == 0) return -EAGAIN;
+    if (ready < 0 && ready != -EPIPE && ready != -ESTRPIPE) return ready;
     int n = pcm_writei(sink, data, frames);
     return n >= 0 ? n : -errno;
 }

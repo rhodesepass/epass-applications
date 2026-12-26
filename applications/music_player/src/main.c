@@ -3,6 +3,9 @@
 #include "media_platform.h"
 #include "metadata.h"
 #include "ui.h"
+#ifdef MUSIC_CACHED_DISPLAY
+#include "display.h"
+#endif
 
 #include <limits.h>
 #include "epass/app.h"
@@ -57,6 +60,9 @@ static music_player_t state;
 static void create(void)
 {
     media_platform_t *platform = epass_platform();
+#ifdef MUSIC_CACHED_DISPLAY
+    music_display_init(platform);
+#endif
     state.volume = music_volume_load();
     state.ui = music_ui_create(platform->width, platform->height, &platform->input,
                                state.tracks.count, track_name, &state.tracks);
