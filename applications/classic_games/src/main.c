@@ -6,6 +6,8 @@
 #include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
 #include <string.h>
 
 typedef struct {
@@ -36,12 +38,23 @@ static void load_scores(int scores[CG_GAME_COUNT])
 
 static void save_scores(const int scores[CG_GAME_COUNT])
 {
-    char path[PATH_MAX];
+    char path[PATH_MAX], temp[PATH_MAX + 16];
     if(!epass_data_path(path, sizeof(path), "scores")) return;
-    FILE *f = fopen(path, "w");
-    if(!f) return;
-    for(int i = 0; i < CG_GAME_COUNT; i++) fprintf(f, "%d\n", scores[i]);
-    fclose(f);
+    snprintf(temp, sizeof(temp), "%s.XXXXXX", path);
+    int fd = mkstemp(temp);
+    if(fd < 0) { perror("scores"); return; }
+    FILE *f = fdopen(fd, "w");
+    bool ok = f != NULL;
+    if(f) {
+        for(int i = 0; ok && i < CG_GAME_COUNT; i++)
+            ok = fprintf(f, "%d\n", scores[i]) > 0;
+        ok = ok && !fflush(f) && !fsync(fd);
+        if(fclose(f)) ok = false;
+    } else close(fd);
+    if(!ok || rename(temp, path)) {
+        perror("save scores");
+        unlink(temp);
+    }
 }
 
 static void draw_game_icon(const cg_theme_t *t, game_framebuffer_t *fb,

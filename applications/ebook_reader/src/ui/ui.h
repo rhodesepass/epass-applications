@@ -10,4 +10,4 @@ ebook_ui_t *ebook_ui_create(media_platform_t *platform, ebook_document_t *docume
 void ebook_ui_destroy(ebook_ui_t *ui);
 void ebook_ui_tick(ebook_ui_t *ui);
 bool ebook_ui_should_exit(const ebook_ui_t *ui);
-void ebook_ui_save_position(ebook_ui_t *ui);
+bool ebook_ui_save_position(ebook_ui_t *ui);

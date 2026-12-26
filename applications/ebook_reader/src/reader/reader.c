@@ -366,9 +366,15 @@ bool ebook_state_save(const ebook_document_t *doc, const ebook_state_t *state)
     char path[384], temp[400];
     FILE *fp;
     if(!state_path(doc, path)) return false;
-    snprintf(temp, sizeof(temp), "%s.tmp", path);
-    fp = fopen(temp, "w");
-    if(!fp) return false;
+    snprintf(temp, sizeof(temp), "%s.XXXXXX", path);
+    int fd = mkstemp(temp);
+    if(fd < 0) return false;
+    fp = fdopen(fd, "w");
+    if(!fp) {
+        close(fd);
+        unlink(temp);
+        return false;
+    }
     bool ok = fprintf(fp,
         "version=1\nfile_size=%llu\nposition=%zu\nfont_px=%d\nbrightness=%d\n",
         (unsigned long long)doc->source_size, state->position, state->font_px,
@@ -376,9 +382,10 @@ bool ebook_state_save(const ebook_document_t *doc, const ebook_state_t *state)
     for(int i = 0; ok && i < state->bookmark_count; i++)
         ok = fprintf(fp, "bookmark=%zu|%s\n", state->bookmarks[i].offset,
                      state->bookmarks[i].summary) > 0;
-    ok = ok && fflush(fp) == 0;
+    ok = ok && fflush(fp) == 0 && fsync(fd) == 0;
     if(fclose(fp) != 0) ok = false;
-    if(ok) ok = rename(temp, path) == 0; else unlink(temp);
+    if(ok) ok = rename(temp, path) == 0;
+    if(!ok) unlink(temp);
     return ok;
 }
 

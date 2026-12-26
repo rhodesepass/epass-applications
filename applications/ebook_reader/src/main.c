@@ -23,7 +23,8 @@ static void tick(void)
 static void destroy(void)
 {
     if(!ui) return;
-    ebook_ui_save_position(ui);
+    if(!ebook_ui_should_exit(ui) && !ebook_ui_save_position(ui))
+        fprintf(stderr, "ebook: failed to save progress on shutdown\n");
     ebook_ui_destroy(ui);
 }
 

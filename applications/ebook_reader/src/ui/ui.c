@@ -17,7 +17,8 @@ typedef enum {
     VIEW_BOOKMARK_DELETE,
     VIEW_BRIGHTNESS,
     VIEW_FONT,
-    VIEW_EXIT_CONFIRM
+    VIEW_EXIT_CONFIRM,
+    VIEW_SAVE_FAILED
 } view_t;
 
 struct ebook_ui {
@@ -51,6 +52,7 @@ struct ebook_ui {
     int selection;
     size_t jump_page;
     bool should_exit;
+    bool retry_exit;
 };
 
 static const char *menu_items[] = {
@@ -358,6 +360,21 @@ static void render_exit_confirm(ebook_ui_t *ui)
     ui->view = VIEW_EXIT_CONFIRM;
 }
 
+static bool save_or_warn(ebook_ui_t *ui, bool exiting)
+{
+    if(ebook_ui_save_position(ui)) return true;
+    ui->retry_exit = exiting;
+    close_msgbox(ui);
+    ui->msgbox = lv_msgbox_create(NULL);
+    lv_obj_set_style_text_font(ui->msgbox, ui->ui_font, 0);
+    lv_obj_set_width(ui->msgbox, ui->platform->width - scaled(ui, 40));
+    lv_msgbox_add_title(ui->msgbox, "保存失败");
+    lv_msgbox_add_text(ui->msgbox, "进度和书签仍在内存中，请检查存储空间。轻触重试，长按返回阅读。");
+    lv_label_set_text(ui->status, "轻触重试 · 长按返回阅读");
+    ui->view = VIEW_SAVE_FAILED;
+    return false;
+}
+
 static void activate_menu(ebook_ui_t *ui)
 {
     size_t old_offset = ui->document->pages[ui->document->current_page];
@@ -368,8 +385,7 @@ static void activate_menu(ebook_ui_t *ui)
         break;
     case 1:
         ebook_state_add_bookmark(ui->document, ui->state, old_offset);
-        ebook_state_save(ui->document, ui->state);
-        render_menu(ui);
+        if(save_or_warn(ui, false)) render_menu(ui);
         break;
     case 2:
         ui->selection = 0;
@@ -504,8 +520,7 @@ void ebook_ui_tick(ebook_ui_t *ui)
             if(ui->selection >= ui->state->bookmark_count)
                 ui->selection = ui->state->bookmark_count - 1;
             if(ui->selection < 0) ui->selection = 0;
-            ebook_state_save(ui->document, ui->state);
-            render_bookmarks(ui, true);
+            if(save_or_warn(ui, false)) render_bookmarks(ui, true);
         } else if(action == MEDIA_HOLD) {
             render_menu(ui);
         }
@@ -515,15 +530,13 @@ void ebook_ui_tick(ebook_ui_t *ui)
         else if(action == MEDIA_UP && ui->state->brightness < 9)
             ui->state->brightness++;
         else if(action == MEDIA_TAP || action == MEDIA_HOLD) {
-            ebook_state_save(ui->document, ui->state);
-            render_menu(ui);
+            if(save_or_warn(ui, false)) render_menu(ui);
             return;
         } else {
             return;
         }
         ebook_platform_set_brightness(ui->state->brightness);
-        ebook_state_save(ui->document, ui->state);
-        update_brightness(ui);
+        if(save_or_warn(ui, false)) update_brightness(ui);
     } else if(ui->view == VIEW_FONT) {
         int size = EBOOK_FONT_MIN + lv_roller_get_selected(ui->roller);
         if(action == MEDIA_TAP || action == MEDIA_HOLD) {
@@ -533,7 +546,7 @@ void ebook_ui_tick(ebook_ui_t *ui)
                     lv_label_set_text(ui->status, "无法应用字号，已保留原字号");
                     return;
                 }
-                ebook_state_save(ui->document, ui->state);
+                if(!save_or_warn(ui, false)) return;
             }
             render_menu(ui);
         } else if(action == MEDIA_UP || action == MEDIA_DOWN) {
@@ -552,9 +565,12 @@ void ebook_ui_tick(ebook_ui_t *ui)
             lv_roller_set_selected(ui->roller, next - EBOOK_FONT_MIN, LV_ANIM_OFF);
             lv_label_set_text(ui->status, "上下滑选择　轻触或长按应用");
         }
-    } else if(ui->view == VIEW_EXIT_CONFIRM) {
+    } else if(ui->view == VIEW_EXIT_CONFIRM || ui->view == VIEW_SAVE_FAILED) {
         if(action == MEDIA_TAP) {
-            ui->should_exit = true;
+            bool exiting = ui->view == VIEW_EXIT_CONFIRM || ui->retry_exit;
+            if(!save_or_warn(ui, exiting)) return;
+            if(exiting) ui->should_exit = true;
+            else render_reader(ui);
         } else if(action == MEDIA_HOLD) {
             close_msgbox(ui);
             render_reader(ui);
@@ -564,11 +580,11 @@ void ebook_ui_tick(ebook_ui_t *ui)
 
 bool ebook_ui_should_exit(const ebook_ui_t *ui) { return ui->should_exit; }
 
-void ebook_ui_save_position(ebook_ui_t *ui)
+bool ebook_ui_save_position(ebook_ui_t *ui)
 {
-    if (!ui->document->page_count) return;
+    if (!ui->document->page_count) return true;
     ui->state->position = ui->document->pages[ui->document->current_page];
-    ebook_state_save(ui->document, ui->state);
+    return ebook_state_save(ui->document, ui->state);
 }
 
 void ebook_ui_destroy(ebook_ui_t *ui)
