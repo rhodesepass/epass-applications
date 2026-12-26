@@ -2,6 +2,8 @@
 #include "metadata_internal.h"
 
 #include <dirent.h>
+#include <errno.h>
+#include <sys/mman.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,7 +57,7 @@ static void parse_lyrics(music_metadata_t *m, const unsigned char *p, size_t siz
 
 static void clear_cover(music_metadata_t *m)
 {
-    if (m->temporary_cover && m->cover_path) unlink(m->cover_path);
+    if (m->temporary_cover) close(m->cover_fd);
     free(m->cover_path);
     m->cover_path = NULL;
     m->temporary_cover = false;
@@ -72,22 +74,23 @@ static bool save_cover(music_metadata_t *m, const unsigned char *p, size_t n)
 {
     const char *suffix = image_suffix(p, n);
     if (!suffix || n > TAG_LIMIT) return false;
-    char path[] = "/tmp/epass-cover-XXXXXX.jpg";
-    memcpy(path + sizeof(path) - 5, suffix, 5);
-    int fd = mkstemps(path, 4);
+    /* The decoder probes the signature. Keep no named file in tmpfs,
+     * including when the player is killed before metadata cleanup. */
+    int fd = memfd_create("epass-cover", MFD_CLOEXEC);
     if (fd < 0) return false;
-    FILE *f = fdopen(fd, "wb");
-    bool ok = false;
-    if (f) {
-        ok = fwrite(p, 1, n, f) == n;
-        if (fclose(f)) ok = false;
-    } else close(fd);
-    char *copy = ok ? strdup(path) : NULL;
-    if (!copy) {
-        unlink(path);
-        return false;
+    size_t done = 0;
+    while (done < n) {
+        ssize_t written = write(fd, p + done, n - done);
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) { close(fd); return false; }
+        done += written;
     }
+    char path[48];
+    snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+    char *copy = strdup(path);
+    if (!copy) { close(fd); return false; }
     clear_cover(m);
+    m->cover_fd = fd;
     m->cover_path = copy;
     m->temporary_cover = true;
     return true;

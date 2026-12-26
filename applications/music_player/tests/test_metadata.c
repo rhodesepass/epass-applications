@@ -9,6 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 
 typedef struct {
     unsigned char data[2048];
@@ -75,19 +77,34 @@ static void test_mp3(void)
     assert(music_metadata_lyric_index(&m, 0) == -1);
     check_cover(&m);
     char *old_cover = strdup(m.cover_path);
-    assert(old_cover);
+    assert(old_cover && m.temporary_cover && !strncmp(old_cover, "/proc/self/fd/", 14));
+    struct stat before, after;
+    assert(!stat(old_cover, &before) && !before.st_nlink);
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (!pid) {
+        music_metadata_load(&m, "song.mp3");
+        check_cover(&m);
+        assert(!stat(m.cover_path, &after) && !after.st_nlink);
+        _exit(0); /* No metadata cleanup on abnormal termination. */
+    }
+    int status;
+    assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status));
     static const char lrc[] = "\xef\xbb\xbf[ar:测试]\r\n[00:02.50][00:04]副歌\n[00:01.201]第一行\n[offset:100]";
     write_data("song.LRC", lrc, sizeof(lrc) - 1);
     music_metadata_load(&m, "song.mp3");
-    assert(access(old_cover, F_OK) != 0);
+    /* File descriptor numbers can be reused when switching tracks. */
+    assert(stat(old_cover, &after) || before.st_ino != after.st_ino);
+    check_cover(&m);
     assert(m.lyrics_timed && m.lyric_count == 3 && !strcmp(m.lyrics[0].text, "第一行"));
     assert(music_metadata_lyric_index(&m, 1100) == -1);
     assert(music_metadata_lyric_index(&m, 1101) == 0);
     assert(music_metadata_lyric_index(&m, 2399) == 0);
     assert(music_metadata_lyric_index(&m, 2400) == 1);
     assert(music_metadata_lyric_index(&m, 3900) == 2);
-    free(old_cover);
     music_metadata_clear(&m);
+    assert(access(old_cover, F_OK) != 0);
+    free(old_cover);
     unlink("song.LRC");
     unlink("song.mp3");
 }

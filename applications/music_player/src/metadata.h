@@ -18,6 +18,7 @@ typedef struct {
     size_t lyric_count;
     bool lyrics_timed;
     bool temporary_cover;
+    int cover_fd;
 } music_metadata_t;
 
 /* Initialize to zero before the first load. Release any LVGL reference to
