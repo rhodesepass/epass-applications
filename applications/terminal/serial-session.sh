@@ -25,26 +25,45 @@ wait_role() {
 restore() {
     if [ -n "$child" ]; then
         kill "$child" 2>/dev/null || :
-        wait "$child" 2>/dev/null || :
+        for attempt in 1 2 3 4 5; do
+            kill -0 "$child" 2>/dev/null || break
+            sleep .1
+        done
+        # 驱动阻塞时不能等 microcom 退出才关升压。
+        if kill -0 "$child" 2>/dev/null; then
+            kill -KILL "$child" 2>/dev/null || :
+        else
+            wait "$child" 2>/dev/null || :
+        fi
         child=
     fi
     exec 8>&-
     if [ "$boost" = 1 ]; then
-        until echo otg-off >"$power/bmc_control"; do
-            echo '关闭升压失败，正在重试。请勿接回电脑。'
+        for attempt in 1 2 3; do
+            if echo otg-off >"$power/bmc_control"; then boost=0; break; fi
             sleep 1
         done
-        boost=0
+        if [ "$boost" = 1 ]; then
+            echo '无法确认升压已关闭，请勿接回电脑，请重启通行证。' >&2
+            logger -t terminal 'USB 升压关闭失败'
+            return 1
+        fi
     fi
     if [ "$host" = 1 ]; then
-        until echo peripheral >"$mode" && wait_role 0; do sleep 1; done
-        host=0
+        for attempt in 1 2; do
+            if echo peripheral >"$mode" && wait_role 0; then host=0; break; fi
+        done
+        if [ "$host" = 1 ]; then
+            echo '无法恢复 USB 外设角色，请重启通行证。' >&2
+            logger -t terminal 'USB 外设角色恢复失败'
+            return 1
+        fi
     fi
     if [ "$detached" = 1 ]; then
         case "$prior" in
             -) ;;
-            ''|greeter) usbaioctl resume ;;
-            *) usbaioctl select "$prior" || usbaioctl resume ;;
+            ''|greeter) usbaioctl resume || return 1 ;;
+            *) usbaioctl select "$prior" || usbaioctl resume || return 1 ;;
         esac
         detached=0
     fi
@@ -64,9 +83,9 @@ restore() {
     owned_modules=
 }
 trap 'exit 0' TERM INT HUP
-trap 'trap "" TERM HUP INT; restore' EXIT
+trap 'trap "" TERM HUP INT; restore || exit 3' EXIT
 fail() {
-    restore
+    restore || { trap - EXIT; exit 3; }
     echo "$1"
     echo '在「会话」菜单选择「关闭串口」返回。'
     while alive; do sleep .3; done
@@ -100,7 +119,7 @@ echo otg-off >"$power/bmc_control" || fail 'BMC 不支持 OTG 控制或暂时无
 reply=$(usbaioctl status) || fail '无法连接 USB 管理器。'
 prior=${reply#*func=}
 prior=${prior%% *}
-case "$reply" in
+case " $reply " in
     *" state=RETRYING "*) prior=greeter ;;
 esac
 detached=1

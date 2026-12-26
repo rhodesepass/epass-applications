@@ -8,6 +8,7 @@ typedef struct {
 } serial_params_t;
 bool session_start_serial(int rows, int cols, const serial_params_t *params);
 bool session_is_serial(void);
+bool session_recovery_failed(void);
 void session_stop_serial(void);
 int session_read(char *data, size_t capacity);
 void session_send(const char *bytes, size_t length, void *user);

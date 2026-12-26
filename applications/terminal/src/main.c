@@ -80,6 +80,7 @@ static int size_index = 2, index_in_page;
 static enum page page = SCROLL;
 static int dirty_first, dirty_end;
 static bool cursor_visible = true;
+static bool exit_after_serial;
 
 static int px(int n) { return media_px(&ui, n); }
 
@@ -296,7 +297,8 @@ static void refresh(void)
     bool setup = page == SERIAL_SETUP || page == SERIAL_VALUE;
     media_picker_show(&picker, &ui, 346, 112, setup ? 196 : 97, page == SCROLL ? 0 : count(),
                       index_in_page, option, NULL);
-    if (page == SCROLL) lv_label_set_text(status, offset ? "回看   ·   向下滑回到最新   ·   轻触会话" : "跟随输出   ·   上滑回看   ·   轻触会话");
+    if (session_recovery_failed()) lv_label_set_text(status, "串口恢复失败，请重启通行证后再接电脑。");
+    else if (page == SCROLL) lv_label_set_text(status, offset ? "回看   ·   向下滑回到最新   ·   轻触会话" : "跟随输出   ·   上滑回看   ·   轻触会话");
     else if (setup) lv_label_set_text(status, page == SERIAL_SETUP ? "串口设置   ·   轻触选择" : fields[field].label);
     else lv_label_set_text_fmt(status, "%s   ·   %d px   ·   长按%s",
         page == SIZES ? "字号" : page == EDIT ? "编辑" :
@@ -383,12 +385,18 @@ static void input(media_action_t action)
             if (session_is_serial()) {
                 session_stop_serial();
                 go(SCROLL,0);
-            } else go(SERIAL_SETUP,0);
+            } else if (!session_recovery_failed()) go(SERIAL_SETUP,0);
         }
         else if (i == MENU_FONT) go(SIZES, size_index);
         else if (i == MENU_EDIT) go(EDIT, 0);
         else if (i == MENU_SCROLL) go(SCROLL, 0);
-        else if (i == MENU_EXIT) epass_exit();
+        else if (i == MENU_EXIT) {
+            if (session_is_serial()) {
+                exit_after_serial = true;
+                session_stop_serial();
+                go(SCROLL,0);
+            } else epass_exit();
+        }
         break;
     case SERIAL_VALUE:
         serial_values[field] = i;
@@ -438,6 +446,8 @@ static bool tick(void *unused)
         bool was_serial = session_is_serial();
         int n = session_read(bytes, sizeof(bytes));
         if (was_serial && !session_is_serial()) {
+            if (exit_after_serial && !session_recovery_failed()) return false;
+            exit_after_serial = false;
             epass_ime_close();
             lv_label_set_text(title, "终端");
             const char leave[] = "\033[?1049l";

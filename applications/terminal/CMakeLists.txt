@@ -11,3 +11,12 @@ target_link_libraries(terminal PRIVATE epass_app terminal_vterm PkgConfig::IME m
 install(TARGETS terminal DESTINATION terminal COMPONENT applications)
 install(FILES appconfig.json icon.png serial-session.sh DESTINATION terminal COMPONENT applications)
 install(DIRECTORY assets DESTINATION terminal COMPONENT applications)
+
+if(BUILD_TESTING)
+    add_executable(serial_session_test tests/test_session.c)
+    target_compile_options(serial_session_test PRIVATE -UNDEBUG -Wall -Wextra)
+    target_link_libraries(serial_session_test PRIVATE util)
+    add_test(NAME serial_session COMMAND serial_session_test)
+    add_test(NAME serial_restore COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_restore.sh)
+    set_tests_properties(serial_session serial_restore PROPERTIES TIMEOUT 8)
+endif()

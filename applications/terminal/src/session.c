@@ -10,13 +10,51 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <time.h>
 
 static int master = -1;
 static pid_t shell;
 static int local_master = -1;
 static pid_t serial;
+static pid_t recovering;
+static bool recovery_failed;
+static time_t stop_deadline;
 static char pending[4096];
 static size_t queued;
+
+enum { SERIAL_STOP_SECONDS = 18 };
+
+static time_t now_seconds(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return now.tv_sec;
+}
+
+static void reap_serial(pid_t pid)
+{
+    time_t end = stop_deadline ? stop_deadline : now_seconds() + SERIAL_STOP_SECONDS;
+    stop_deadline = 0;
+    for (;;) {
+        int status;
+        pid_t done = waitpid(pid, &status, WNOHANG);
+        if (done == pid) {
+            recovery_failed = !WIFEXITED(status) || WEXITSTATUS(status) == 3;
+            return;
+        }
+        if (done < 0 && errno != EINTR) {
+            recovery_failed = true;
+            return;
+        }
+        if (now_seconds() >= end) {
+            /* 允许脚本在设备调用返回后继续关升压，不能在这里杀掉恢复流程。 */
+            recovering = pid;
+            recovery_failed = true;
+            return;
+        }
+        usleep(20000);
+    }
+}
 
 bool session_open(int rows, int cols, const char *script)
 {
@@ -54,10 +92,11 @@ bool session_open(int rows, int cols, const char *script)
 }
 
 bool session_is_serial(void) { return local_master >= 0; }
+bool session_recovery_failed(void) { return recovery_failed; }
 
 bool session_start_serial(int rows, int cols, const serial_params_t *params)
 {
-    if (session_is_serial() || queued) return false;
+    if (session_is_serial() || recovery_failed || queued) return false;
     struct winsize size = {.ws_row = rows, .ws_col = cols};
     int fd;
     pid_t parent = getpid();
@@ -80,7 +119,7 @@ bool session_start_serial(int rows, int cols, const serial_params_t *params)
     if (fcntl(fd, F_SETFL, O_NONBLOCK) < 0) {
         close(fd);
         kill(pid, SIGTERM);
-        waitpid(pid, NULL, 0);
+        reap_serial(pid);
         return false;
     }
     local_master = master;
@@ -91,7 +130,10 @@ bool session_start_serial(int rows, int cols, const serial_params_t *params)
 
 void session_stop_serial(void)
 {
-    if (serial > 0) kill(serial, SIGTERM);
+    if (serial > 0 && !stop_deadline) {
+        stop_deadline = now_seconds() + SERIAL_STOP_SECONDS;
+        kill(serial, SIGTERM);
+    }
 }
 
 static void restore_shell(void)
@@ -99,7 +141,7 @@ static void restore_shell(void)
     close(master);
     master = local_master;
     local_master = -1;
-    while (waitpid(serial, NULL, 0) < 0 && errno == EINTR) {}
+    reap_serial(serial);
     serial = 0;
     queued = 0;
 }
@@ -122,6 +164,12 @@ void session_send(const char *bytes, size_t length, void *user)
 
 int session_read(char *data, size_t capacity)
 {
+    if (recovering > 0 && waitpid(recovering, NULL, WNOHANG) == recovering)
+        recovering = 0;
+    if (session_is_serial() && stop_deadline && now_seconds() >= stop_deadline) {
+        restore_shell();
+        return 0;
+    }
     if (queued) {
         ssize_t n = write(master, pending, queued);
         if (n > 0) {
