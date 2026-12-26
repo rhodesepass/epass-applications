@@ -229,6 +229,8 @@ static void set_cover(music_ui_t *ui, const char *path)
 
 static void set_scrolling(music_ui_t *ui, bool enabled)
 {
+    /* LVGL creates scrolling animations when it finishes laying out changed labels. */
+    if (!enabled) lv_obj_update_layout(ui->root);
     lv_obj_t *labels[] = {ui->title, ui->artist};
     for (size_t i = 0; i < 2; ++i) {
         lv_anim_t *anim = lv_anim_get(labels[i], NULL);
