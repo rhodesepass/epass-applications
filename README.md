@@ -13,6 +13,10 @@ epntool package pack build/hello --feed dist
 
 应用接口见 [epass/app.h](applications/common/app/epass/app.h)。`epass_run` 负责前台界面、导航事件和退出清理，指定 `on_frame` 可直接绘制 RGB565。需要独立控制图层时参考视频播放器的 `epass_init` 和 `epass_running`。开发新应用请生成自己的 UUID，持久化设置按 UUID 存放。
 
+## USB 蓝牙适配器
+
+D1s 应用合集通过 `usb_ble` 目标构建[蓝牙适配器](applications/usb_ble/README.md)，随 `applications` 组件安装。该后台应用仅在「设置 → 连接与设备 → USB 模式」中显示。其他 USB 插件可复用[控制权交接接口](applications/common/usb_plugin/usb_plugin.h)。
+
 ## 视频音频
 
 视频播放器支持 `--stream-v1 DATA_FD CTRL_FD`。父应用准备稀疏 MP4 和共享进度，格式见 [stream.h](applications/common/app/epass/stream.h)。解码前等待各轨样本数据就绪，长按菜单默认选择退出。普通文件仍可定位、旋转和循环播放。

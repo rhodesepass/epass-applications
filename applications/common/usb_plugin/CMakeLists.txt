@@ -1,0 +1,7 @@
+add_library(epass_usb_plugin STATIC usb_plugin.c)
+target_compile_features(epass_usb_plugin PRIVATE c_std_11)
+target_compile_definitions(epass_usb_plugin PRIVATE _GNU_SOURCE)
+target_compile_options(epass_usb_plugin PRIVATE -Wall -Wextra)
+target_include_directories(epass_usb_plugin PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+install(TARGETS epass_usb_plugin ARCHIVE DESTINATION lib COMPONENT app_common)
+install(FILES usb_plugin.h DESTINATION include/epass COMPONENT app_common)
