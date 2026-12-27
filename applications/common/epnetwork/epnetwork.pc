@@ -4,6 +4,6 @@ includedir=${prefix}/include
 
 Name: epnetwork
 Description: ePass Wi-Fi provisioning, BMC TCP streams and HTTP client
-Version: 2
+Version: 3
 Libs: -L${libdir} -lepnetwork
 Cflags: -I${includedir}/epnetwork

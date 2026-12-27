@@ -1,0 +1,10 @@
+prefix=/usr
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: epnetwork-http
+Description: ePass HTTP stream helpers
+Version: 3
+Requires: epnetwork-tls >= 3
+Libs: -L${libdir} -lepnetwork-http
+Cflags: -I${includedir}/epnetwork

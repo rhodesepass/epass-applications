@@ -1,0 +1,10 @@
+prefix=/usr
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: epnetwork-tls
+Description: ePass TLS stream helpers
+Version: 3
+Requires: epnetwork >= 3
+Libs: -L${libdir} -lepnetwork-tls -lmbedtls -lmbedx509 -lmbedcrypto
+Cflags: -I${includedir}/epnetwork

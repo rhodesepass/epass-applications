@@ -1,4 +1,5 @@
 #include "epnetwork.h"
+#include "broker.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -60,9 +61,10 @@ static int request(const char *command, char reply[REPLY_SIZE])
     return rc;
 }
 
-#ifndef EPNETWORK_OWNER
-#define EPNETWORK_OWNER "/run/epnetwork.owner"
-#endif
+int epn_request(const char *cmd, char reply[EPN_REPLY])
+{
+    return request(cmd, reply);
+}
 
 static int take_owner(void)
 {
@@ -123,7 +125,7 @@ static bool decode_ssid(const char *hex, char ssid[33])
     return true;
 }
 
-int epnetwork_status(epnetwork_status_t *status)
+int epn_raw_status(epnetwork_status_t *status)
 {
     if (!status) return -EINVAL;
     char reply[REPLY_SIZE], ssid[65];
@@ -131,8 +133,8 @@ int epnetwork_status(epnetwork_status_t *status)
     epnetwork_status_t value = {0};
     int rc = request("net-info", reply);
     if (rc < 0) return rc;
-    if (sscanf(reply, "wifi %u %u %d %64s %63s %32s %16s", &mode, &state, &value.error,
-               ssid, value.url, value.token, value.ap_password) != 7 ||
+    if (sscanf(reply, "wifi %u %u %d %64s %63s %32s %16s %u", &mode, &state, &value.error,
+               ssid, value.url, value.token, value.ap_password, &value.generation) < 7 ||
         mode > EPNETWORK_STA || state > EPNETWORK_FAILED || !decode_ssid(ssid, value.ssid))
         return -EPROTO;
     value.mode = mode;
@@ -142,6 +144,28 @@ int epnetwork_status(epnetwork_status_t *status)
     if (!strcmp(value.ap_password, "-")) value.ap_password[0] = 0;
     *status = value;
     return 0;
+}
+
+int epnetwork_display_status(epnetwork_status_t *status)
+{
+    return epn_raw_status(status);
+}
+
+void epn_public_status(epnetwork_status_t *status)
+{
+    memset(status->token, 0, sizeof(status->token));
+    if (status->state == EPNETWORK_READY)
+        snprintf(status->token, sizeof(status->token), "link-%08x", status->generation);
+    memset(status->ap_password, 0, sizeof(status->ap_password));
+}
+
+int epnetwork_status(epnetwork_status_t *status)
+{
+    int rc = epn_raw_status(status);
+#ifdef EPNETWORK_USE_BROKER
+    if (!rc) epn_public_status(status);
+#endif
+    return rc;
 }
 
 int epnetwork_scan(epnetwork_ap_t *aps, size_t capacity)
@@ -206,11 +230,20 @@ int epnetwork_saved_name(char ssid[33])
 
 int epnetwork_forget(void)
 {
+#ifdef EPNETWORK_USE_BROKER
+    if (epnetwork_get_keep() > 0) {
+        int rc = epnetwork_set_keep(false);
+        if (rc) return rc;
+    }
+#endif
     return unlink(EPNETWORK_PROFILE) && errno != ENOENT ? -errno : 0;
 }
 
 int epnetwork_release(epnetwork_lease_t *lease)
 {
+#ifdef EPNETWORK_USE_BROKER
+    if (lease && lease->cookie) return epn_return(lease);
+#endif
     if (!lease || !lease->token[0]) return 0;
     char command[48], reply[REPLY_SIZE];
     snprintf(command, sizeof(command), "net-drop %s", lease->token);
@@ -220,7 +253,7 @@ int epnetwork_release(epnetwork_lease_t *lease)
     return rc < 0 ? rc : strcmp(reply, "ok") ? -EPROTO : 0;
 }
 
-static int acquire(epnetwork_lease_t *lease, const char *command, epnetwork_status_t *status)
+static int begin(epnetwork_lease_t *lease, const char *command)
 {
     char reply[REPLY_SIZE];
     int owner = take_owner();
@@ -232,8 +265,24 @@ static int acquire(epnetwork_lease_t *lease, const char *command, epnetwork_stat
         return rc < 0 ? rc : -EPROTO;
     }
     lease->owner_fd = owner;
+    return 0;
+}
+
+int epn_begin(epnetwork_lease_t *lease, epnetwork_mode_t mode)
+{
+    if (mode == EPNETWORK_AP) return begin(lease, "net-ap");
+    if (mode != EPNETWORK_STA) return -EINVAL;
+    char command[201], name[33];
+    int rc = profile(command, name);
+    return rc < 0 ? rc : begin(lease, command);
+}
+
+static int acquire(epnetwork_lease_t *lease, const char *command, epnetwork_status_t *status)
+{
+    int rc = begin(lease, command);
+    if (rc) return rc;
     for (int i = 0; i < 100; ++i) {
-        rc = epnetwork_status(status);
+        rc = epn_raw_status(status);
         if (rc < 0) break;
         if (status->state == EPNETWORK_READY) {
             if (!strcmp(status->token, lease->token)) return 0;
@@ -249,6 +298,16 @@ static int acquire(epnetwork_lease_t *lease, const char *command, epnetwork_stat
 }
 
 int epnetwork_acquire(epnetwork_lease_t *lease, epnetwork_mode_t mode, epnetwork_status_t *status)
+{
+    if (!lease || !status || lease->token[0]) return -EINVAL;
+#ifdef EPNETWORK_USE_BROKER
+    return epn_borrow(lease, mode, status);
+#else
+    return epnetwork_acquire_exclusive(lease, mode, status);
+#endif
+}
+
+int epnetwork_acquire_exclusive(epnetwork_lease_t *lease, epnetwork_mode_t mode, epnetwork_status_t *status)
 {
     if (!lease || !status || lease->token[0]) return -EINVAL;
     if (mode == EPNETWORK_AP) return acquire(lease, "net-ap", status);
@@ -419,16 +478,31 @@ static int tcp_request(epnetwork_tcp_t *tcp, const char *op, char *reply)
 
 int epnetwork_tcp_keepalive(epnetwork_tcp_t *tcp)
 {
+#ifdef EPNETWORK_USE_BROKER
+    if (tcp && tcp->cookie) return epn_transfer(tcp, TCP_READY, NULL, 0);
+#endif
     char reply[REPLY_SIZE];
     int rc = tcp_request(tcp, "status", reply);
+    if (rc == -ETIMEDOUT || rc == -EIO) rc = tcp_request(tcp, "status", reply);
     return rc < 0 ? rc : strcmp(reply, "ok") ? -EPROTO : 0;
 }
 
 int epnetwork_tcp_close(epnetwork_tcp_t *tcp)
 {
     if (!tcp || !tcp->id) return 0;
+#ifdef EPNETWORK_USE_BROKER
+    if (tcp->cookie) {
+        int rc = epn_transfer(tcp, TCP_CLOSE, NULL, 0);
+        *tcp = (epnetwork_tcp_t){0};
+        return rc;
+    }
+#endif
     char reply[REPLY_SIZE];
     int rc = tcp_request(tcp, "close", reply);
+    if (rc == -ETIMEDOUT || rc == -EIO) {
+        rc = tcp_request(tcp, "close", reply);
+        if (rc == -ENOENT) { tcp->id = 0; return 0; }
+    }
     tcp->id = 0;
     return rc < 0 ? rc : strcmp(reply, "ok") ? -EPROTO : 0;
 }
@@ -436,10 +510,14 @@ int epnetwork_tcp_close(epnetwork_tcp_t *tcp)
 int epnetwork_tcp_open(epnetwork_tcp_t *tcp, const epnetwork_lease_t *lease,
                        const char *host, uint16_t port)
 {
-    if (!tcp || tcp->id || !lease || strlen(lease->token) != 32 || !port ||
+    if (!tcp || tcp->id || !lease || !port ||
         !host || !*host || strlen(host) > 144 ||
         strspn(host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-") != strlen(host))
         return -EINVAL;
+#ifdef EPNETWORK_USE_BROKER
+    if (lease->cookie) return epn_open(tcp, lease, host, port);
+#endif
+    if (strlen(lease->token) != 32) return -EINVAL;
     char command[201], reply[REPLY_SIZE];
     snprintf(command, sizeof(command), "net-tcp open %s %u %s", lease->token, port, host);
     int rc = request(command, reply);
@@ -463,6 +541,9 @@ int epnetwork_tcp_send(epnetwork_tcp_t *tcp, const void *buf, size_t length)
     const char digits[] = "0123456789abcdef";
     char op[174] = "send ", reply[REPLY_SIZE];
     if (length > 84) length = 84;
+#ifdef EPNETWORK_USE_BROKER
+    if (tcp && tcp->cookie) return epn_transfer(tcp, TCP_SEND, (void *)buf, length);
+#endif
     for (size_t i = 0; i < length; ++i) {
         op[5+2*i] = digits[p[i] >> 4];
         op[6+2*i] = digits[p[i] & 15];
@@ -478,6 +559,9 @@ int epnetwork_tcp_recv(epnetwork_tcp_t *tcp, void *buf, size_t length)
     if (!length) return 0;
     if (!buf) return -EINVAL;
     if (length > 1920) length = 1920;
+#ifdef EPNETWORK_USE_BROKER
+    if (tcp && tcp->cookie) return epn_transfer(tcp, TCP_RECV, buf, length);
+#endif
     char op[24], reply[REPLY_SIZE];
     snprintf(op, sizeof(op), "pull %zu", length);
     int rc = tcp_request(tcp, op, reply);
